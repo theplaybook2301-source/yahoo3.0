@@ -137,10 +137,46 @@ TEX_KIND = {
 }
 
 
+# Ti le UV cho cac bo texture quet tu anh that (Tools/fetch_scans.py -> MapData/Textures/sources.json):
+# vat lieu viet UV cho ban sinh bang code (base_m met / lan lap); ban quet co kich thuoc that size_m,
+# nen UV nhan base_m / size_m de vien gach, hat da, vet nut co dung kich co ngoai doi.
+TEX_SCALE = {}
+
+
+def tile(set_name, tiling):
+    return tiling * TEX_SCALE.get(set_name, 1.0)
+
+
+def load_scan_scales(src):
+    TEX_SCALE.clear()
+    path = os.path.join(src, "sources.json")
+    if not os.path.exists(path):
+        log("texture: chi dung ban sinh bang code (khong co sources.json)")
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            sets = json.load(f).get("sets", {})
+    except (OSError, ValueError) as e:
+        unreal.log_warning(f"[TokyoTrip] doc {path} loi ({e}); dung ti le UV mac dinh")
+        return
+    parts = []
+    for name, info in sets.items():
+        try:
+            size_m, base_m = float(info["size_m"]), float(info["base_m"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if size_m > 0.01 and base_m > 0.01:
+            TEX_SCALE[name] = base_m / size_m
+            parts.append(f"{name}={info.get('asset', '?')} ({size_m:.2f} m)")
+    if parts:
+        log("texture quet CC0 (Poly Haven): " + ", ".join(parts))
+
+
 def import_textures(project_dir, reimport):
     src = os.path.join(project_dir, "MapData", "Textures")
     if not os.path.isdir(src):
         raise RuntimeError(f"Thieu {src}. Chay Tools/make_textures.py truoc.")
+    load_scan_scales(src)
     files = {os.path.splitext(f)[0]: os.path.join(src, f) for f in os.listdir(src)
              if f.lower().endswith((".jpg", ".jpeg", ".png"))}
     out = {}
@@ -835,15 +871,15 @@ def make_facade(mpc, tx):
     b = MatBuilder("M_TokyoFacade", mpc, tx)
     ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("UV2", b.uv(2)), ("Seed", b.vertex_color()),
            ("Tw", b.tangent_ws())] + view_inputs(b) + [
-        ("TileC", (b.tex("T_WallTile_C", b.uv(0, 1 / 0.9)), "R")),
-        ("TileN", (b.tex("T_WallTile_N", b.uv(0, 1 / 0.9)), "RGB")),
-        ("TileM", (b.tex("T_WallTile_M", b.uv(0, 1 / 0.9)), "RGB")),
-        ("PanelC", (b.tex("T_WallPanel_C", b.uv(0, 1 / 3.6)), "R")),
-        ("PanelN", (b.tex("T_WallPanel_N", b.uv(0, 1 / 3.6)), "RGB")),
-        ("PanelM", (b.tex("T_WallPanel_M", b.uv(0, 1 / 3.6)), "RGB")),
-        ("PlasC", (b.tex("T_Plaster_C", b.uv(0, 1.0)), "R")),
-        ("PlasN", (b.tex("T_Plaster_N", b.uv(0, 1.0)), "RGB")),
-        ("PlasM", (b.tex("T_Plaster_M", b.uv(0, 1.0)), "RGB")),
+        ("TileC", (b.tex("T_WallTile_C", b.uv(0, tile("WallTile", 1 / 0.9))), "R")),
+        ("TileN", (b.tex("T_WallTile_N", b.uv(0, tile("WallTile", 1 / 0.9))), "RGB")),
+        ("TileM", (b.tex("T_WallTile_M", b.uv(0, tile("WallTile", 1 / 0.9))), "RGB")),
+        ("PanelC", (b.tex("T_WallPanel_C", b.uv(0, tile("WallPanel", 1 / 3.6))), "R")),
+        ("PanelN", (b.tex("T_WallPanel_N", b.uv(0, tile("WallPanel", 1 / 3.6))), "RGB")),
+        ("PanelM", (b.tex("T_WallPanel_M", b.uv(0, tile("WallPanel", 1 / 3.6))), "RGB")),
+        ("PlasC", (b.tex("T_Plaster_C", b.uv(0, tile("Plaster", 1.0))), "R")),
+        ("PlasN", (b.tex("T_Plaster_N", b.uv(0, tile("Plaster", 1.0))), "RGB")),
+        ("PlasM", (b.tex("T_Plaster_M", b.uv(0, tile("Plaster", 1.0))), "RGB")),
         ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 8.0)), "RGB")),
         ("Nz", (b.tex("T_Noise", b.uv(0, 1 / 23.0)), "RGB")),
         ("Night", b.mpc_param("Night")), ("Wetness", b.mpc_param("Wetness")), ("TimeS", b.time()),
@@ -936,10 +972,10 @@ def make_road(mpc, tx):
     b = MatBuilder("M_TokyoRoad", mpc, tx)
     ins = ground_inputs(b) + [
         ("UV1", b.uv(1)),
-        ("AC", (b.tex("T_Asphalt_C", b.uv(0, 0.25)), "RGB")),
-        ("AC2", (b.tex("T_Asphalt_C", b.uv(0, 1 / 10.7)), "RGB")),
-        ("AN", (b.tex("T_Asphalt_N", b.uv(0, 0.25)), "RGB")),
-        ("AM", (b.tex("T_Asphalt_M", b.uv(0, 0.25)), "RGB")),
+        ("AC", (b.tex("T_Asphalt_C", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
+        ("AC2", (b.tex("T_Asphalt_C", b.uv(0, tile("Asphalt", 1 / 10.7))), "RGB")),
+        ("AN", (b.tex("T_Asphalt_N", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
+        ("AM", (b.tex("T_Asphalt_M", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
         ("RW", (b.tex("T_RoadWear", b.uv(0, 1 / 16.0)), "RGB")),
     ]
     b.shade("Road", ROAD, ins, STD_OUT)
@@ -949,9 +985,9 @@ def make_road(mpc, tx):
 def make_marking(mpc, tx):
     b = MatBuilder("M_TokyoMarking", mpc, tx)
     ins = ground_inputs(b) + [
-        ("AC", (b.tex("T_Asphalt_C", b.uv(0, 0.25)), "RGB")),
-        ("AN", (b.tex("T_Asphalt_N", b.uv(0, 0.25)), "RGB")),
-        ("AM", (b.tex("T_Asphalt_M", b.uv(0, 0.25)), "RGB")),
+        ("AC", (b.tex("T_Asphalt_C", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
+        ("AN", (b.tex("T_Asphalt_N", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
+        ("AM", (b.tex("T_Asphalt_M", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
     ]
     b.shade("Marking", MARKING, ins, STD_OUT)
     return b.finish(("used_with_nanite",))
@@ -985,9 +1021,9 @@ float oSpec = spec;
 def make_paver(name, tint, mpc, tx):
     b = MatBuilder(name, mpc, tx)
     ins = ground_inputs(b) + [
-        ("PC", (b.tex("T_Paver_C", b.uv(0, 1 / 3.0)), "RGB")),
-        ("PN", (b.tex("T_Paver_N", b.uv(0, 1 / 3.0)), "RGB")),
-        ("PM", (b.tex("T_Paver_M", b.uv(0, 1 / 3.0)), "RGB")),
+        ("PC", (b.tex("T_Paver_C", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
+        ("PN", (b.tex("T_Paver_N", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
+        ("PM", (b.tex("T_Paver_M", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
         ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 8.0)), "RGB")),
         ("Tint", b.vector("Tint", tint)),
     ]
@@ -1017,9 +1053,9 @@ float oSpec = spec;
 def make_concrete(name, mpc, tx, tint, grime, use_uv1=False, use_seed=False, scale=2.0):
     b = MatBuilder(name, mpc, tx)
     ins = [("UV1", b.uv(1)), ("Seed", b.vertex_color()),
-           ("CC", (b.tex("T_Concrete_C", b.uv(0, 1 / scale)), "RGB")),
-           ("CN", (b.tex("T_Concrete_N", b.uv(0, 1 / scale)), "RGB")),
-           ("CM", (b.tex("T_Concrete_M", b.uv(0, 1 / scale)), "RGB")),
+           ("CC", (b.tex("T_Concrete_C", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
+           ("CN", (b.tex("T_Concrete_N", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
+           ("CM", (b.tex("T_Concrete_M", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
            ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 8.0)), "RGB")),
            ("NzL", (b.tex("T_Noise", b.uv(0, 1 / 37.0)), "RGB")),
            ("Wetness", b.mpc_param("Wetness")), ("Tint", b.vector("Tint", tint)),
@@ -1051,9 +1087,9 @@ float oSpec = spec;
 def make_park(mpc, tx):
     b = MatBuilder("M_TokyoPark", mpc, tx)
     ins = ground_inputs(b) + [
-        ("GC", (b.tex("T_Grass_C", b.uv(0, 0.5)), "RGB")),
-        ("GN", (b.tex("T_Grass_N", b.uv(0, 0.5)), "RGB")),
-        ("GM", (b.tex("T_Grass_M", b.uv(0, 0.5)), "RGB")),
+        ("GC", (b.tex("T_Grass_C", b.uv(0, tile("Grass", 0.5))), "RGB")),
+        ("GN", (b.tex("T_Grass_N", b.uv(0, tile("Grass", 0.5))), "RGB")),
+        ("GM", (b.tex("T_Grass_M", b.uv(0, tile("Grass", 0.5))), "RGB")),
         ("Season", b.mpc_param("Season")),
     ]
     b.shade("Grass", GRASS, ins, STD_OUT)
@@ -1080,9 +1116,9 @@ float oSpec = spec;
 def make_rail(mpc, tx):
     b = MatBuilder("M_TokyoRail", mpc, tx)
     ins = ground_inputs(b) + [
-        ("AC", (b.tex("T_Asphalt_C", b.uv(0, 0.5)), "RGB")),
-        ("AN", (b.tex("T_Asphalt_N", b.uv(0, 0.5)), "RGB")),
-        ("AM", (b.tex("T_Asphalt_M", b.uv(0, 0.5)), "RGB")),
+        ("AC", (b.tex("T_Asphalt_C", b.uv(0, tile("Asphalt", 0.5))), "RGB")),
+        ("AN", (b.tex("T_Asphalt_N", b.uv(0, tile("Asphalt", 0.5))), "RGB")),
+        ("AM", (b.tex("T_Asphalt_M", b.uv(0, tile("Asphalt", 0.5))), "RGB")),
     ]
     b.shade("Rail", RAIL, ins, STD_OUT)
     return b.finish(("used_with_nanite",))
@@ -1416,7 +1452,9 @@ TREE_USAGE = ("used_with_instanced_static_meshes", "used_with_nanite")
 def make_bark(mpc, tx):
     b = MatBuilder("M_TokyoBark", mpc, tx)
     ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("InstRnd", b.instance_random()),
-           ("BC", (b.tex("T_Bark_C"), "RGB")), ("BN", (b.tex("T_Bark_N"), "RGB")), ("BM", (b.tex("T_Bark_M"), "RGB")),
+           ("BC", (b.tex("T_Bark_C", b.uv(0, tile("Bark", 1.0))), "RGB")),
+           ("BN", (b.tex("T_Bark_N", b.uv(0, tile("Bark", 1.0))), "RGB")),
+           ("BM", (b.tex("T_Bark_M", b.uv(0, tile("Bark", 1.0))), "RGB")),
            ("Wetness", b.mpc_param("Wetness"))]
     b.shade("Bark", BARK, ins, STD_OUT)
     tree_wpo(b, False)

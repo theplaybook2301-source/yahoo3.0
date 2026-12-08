@@ -17,8 +17,12 @@ Quy uoc kenh:
   *_M  R = AO, G = do nham (roughness), B = do cao     (tuyen tinh, khong sRGB)
 Atlas bien hieu/man hinh duoc mo ta trong MapData/Textures/atlas.json (build_tiles.py va C++ doc file nay).
 
+Bo nao da thay bang texture quet that (Tools/fetch_scans.py, ghi trong MapData/Textures/sources.json) se duoc
+bo qua de khong ghi de; --procedural sinh lai tat ca bang code va xoa cac bo do khoi sources.json.
+
 Chay:  python make_textures.py            (can numpy, Pillow; font tieng Nhat de ve chu: IPAGothic/Noto CJK)
        python make_textures.py --font /duong/dan/font.ttf --only asphalt,signs
+       python make_textures.py --procedural  (bo ban quet, quay ve toan bo texture sinh bang code)
 """
 import argparse
 import json
@@ -120,7 +124,7 @@ def normal_from_height(h, strength):
     dx = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.5
     dy = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.5
     nx = -dx * strength
-    ny = dy * strength        # DirectX: G huong xuong theo hang anh
+    ny = -dy * strength       # DirectX (Unreal): truc G = chieu xuong cua hang anh, nen G = -dh/d(hang)
     nz = np.ones_like(h)
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     return np.stack([nx / ln, ny / ln, nz / ln], axis=-1) * 0.5 + 0.5
@@ -902,6 +906,10 @@ def make_screens(g, font_path):
 
 # ------------------------------------------------------------------------------------------
 
+# ten buoc -> ten bo texture (T_<bo>_C/N/M) co the thay bang ban quet that
+SCANNABLE = {"asphalt": "Asphalt", "paver": "Paver", "concrete": "Concrete", "walltile": "WallTile",
+             "wallpanel": "WallPanel", "plaster": "Plaster", "grass": "Grass", "bark": "Bark"}
+
 STEPS = {
     "asphalt": make_asphalt, "roadwear": make_road_wear, "paver": make_paver, "tactile": make_tactile,
     "concrete": make_concrete, "walltile": make_wall_tile, "wallpanel": make_wall_panel, "plaster": make_plaster,
@@ -915,6 +923,8 @@ def main():
     ap.add_argument("--font", default=None, help="font co chu Nhat (.ttf/.otf/.ttc)")
     ap.add_argument("--only", default="", help="vi du: asphalt,signs,screens")
     ap.add_argument("--seed", type=int, default=20251208)
+    ap.add_argument("--procedural", action="store_true",
+                    help="sinh lai ca cac bo da thay bang texture quet (fetch_scans.py) va xoa chung khoi sources.json")
     a = ap.parse_args()
     os.makedirs(OUT_DIR, exist_ok=True)
     font = a.font or next((p for p in FONT_CANDIDATES if os.path.exists(p)), None)
@@ -926,12 +936,32 @@ def main():
     if os.path.exists(atlas_path):
         with open(atlas_path, encoding="utf-8") as f:
             atlas = json.load(f)
+    sources_path = os.path.join(OUT_DIR, "sources.json")
+    sources = {}
+    if os.path.exists(sources_path):
+        with open(sources_path, encoding="utf-8") as f:
+            sources = json.load(f)
+    scanned = sources.get("sets", {}) if isinstance(sources.get("sets"), dict) else {}
+    replaced = []
     for i, (name, fn) in enumerate(STEPS.items()):
         if only and name not in only:
             continue
+        set_name = SCANNABLE.get(name)
+        if set_name in scanned:
+            if not a.procedural:
+                print(f"  {name:10s} bo qua: dang dung ban quet {scanned[set_name].get('asset', '?')} "
+                      f"(them --procedural de sinh lai bang code)")
+                continue
+            replaced.append(set_name)
         t0 = time.time()
         fn(Gen(a.seed + i * 101))
         print(f"  {name:10s} {time.time() - t0:5.1f} s")
+    if replaced:
+        for set_name in replaced:
+            scanned.pop(set_name, None)
+        with open(sources_path, "w", encoding="utf-8") as f:
+            json.dump(sources, f, ensure_ascii=False, indent=1)
+        print(f"  sources.json: bo {', '.join(replaced)} quay ve ban sinh bang code")
     if not only or "signs" in only:
         atlas["signs"] = make_signs(Gen(a.seed + 7001), font)
         print(f"  signs      {len(atlas['signs'])} o")

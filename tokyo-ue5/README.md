@@ -10,7 +10,9 @@ Không có NPC, không có thương hiệu hay logo thật. Chữ trên biển h
 **Bản đồ họa "giờ xanh":** game mở màn lúc chạng vạng (mặt trời dưới chân trời 3,5°), giống ảnh Shibuya Scramble lúc hoàng hôn.
 Trời xanh thẫm, 17 màn hình LED lớn đổi hình và hắt màu xuống mặt đường. Mặt đường vừa tạnh mưa còn ướt, phản chiếu biển hiệu.
 Hàng cây keyaki, ginkgo và phong đang vàng đỏ, xe buýt đỗ bật đèn, sương mù thể tích quanh đèn.
-Mọi texture và mô hình đều sinh bằng code, không cần tải asset ngoài.
+Mặt đường, vỉa hè, bê tông, tường, cỏ và vỏ cây dùng **texture quét từ ảnh chụp vật liệu thật** (Poly Haven, CC0),
+đúng kích thước ngoài đời. Các thứ riêng của Tokyo (biển hiệu, màn hình LED, gạch dẫn đường, nắp cống, lá cây) và mô hình
+thì sinh bằng code. Mọi thứ đã có sẵn trong thư mục, không cần tải thêm.
 
 ## Trong thư mục này
 
@@ -21,6 +23,7 @@ Tools/
   fetch_osm.py             tải dữ liệu OSM (Overpass, nếu lỗi thì dùng API chính của OSM)
   make_textures.py         sinh 39 texture PBR bằng code (nhựa đường, gạch lát, bê tông, tường, vỏ cây, lá,
                            nắp cống, gạch dẫn đường, biển hiệu, 16 khung hình màn hình LED) + atlas.json
+  fetch_scans.py           tải 7 bộ texture quét từ ảnh thật (Poly Haven, CC0) và đóng gói thay cho bản sinh bằng code
   make_props.py            sinh mô hình cây (keyaki, ginkgo, phong), xe buýt và ống mưa (.glb)
   build_tiles.py           dựng 36 ô bản đồ .glb và file thế giới shibuya_world.json
   street_props.py          đồ vật phố gắn vào các ô: biển hiệu, màn hình LED, cột điện, dây điện, đèn giao thông,
@@ -34,7 +37,7 @@ Unreal/TokyoTrip/
   Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 28 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
   Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình
   MapData/Tiles/T_xx_yy.glb  36 ô bản đồ (250 × 250 m mỗi ô)
-  MapData/Textures/        texture do make_textures.py sinh ra
+  MapData/Textures/        texture: bản quét thật (fetch_scans.py, nguồn ghi trong sources.json) + bản sinh bằng code
   MapData/Props/           cây, xe buýt, ống mưa do make_props.py sinh ra
 ```
 
@@ -127,7 +130,9 @@ cd Tools
 pip install -r requirements.txt
 python fetch_osm.py                 # tải lại OSM -> ../Data/shibuya_osm.json.gz (có thể bỏ qua: file đã có sẵn)
 python make_textures.py             # -> MapData/Textures/*.jpg|png + atlas.json (cần font Nhật: IPAGothic, Noto CJK
-                                    #    hoặc Meiryo của Windows; chỉ định bằng --font duong/dan/font.ttf)
+                                    #    hoặc Meiryo của Windows; chỉ định bằng --font duong/dan/font.ttf).
+                                    #    Bỏ qua các bộ đã thay bằng bản quét (ghi trong sources.json).
+python fetch_scans.py               # (tùy chọn) tải lại 7 bộ texture quét; --res 4k nếu muốn nét hơn
 python make_props.py                # -> MapData/Props/*.glb (cây, xe buýt, ống mưa)
 python build_tiles.py               # -> MapData/Tiles/*.glb + Content/MapData/shibuya_world.json
 python check_mesh.py                # thêm --khronos nếu đã cài: npm install gltf-validator (trong thư mục Tools)
@@ -187,7 +192,24 @@ render 67% và texture pool 3 GB.
 - **Đơn vị ánh sáng vật lý:** mặt trời 85.000 lux, đèn đường 4.000 lm, cửa sổ, biển hiệu và màn hình tính bằng nit (cd/m²).
   Nhờ vậy tỉ lệ sáng giữa bầu trời giờ xanh, đèn đường, neon và màn hình giống ngoài đời. Bầu trời do SkyAtmosphere tính
   (tán xạ Rayleigh + Mie, nhiều hạt bụi kiểu đô thị).
-- **Vật liệu PBR viết bằng HLSL, texture sinh bằng code:**
+- **Texture quét từ ảnh chụp vật liệu thật (Poly Haven, CC0), đúng kích thước ngoài đời:**
+
+  | Bộ | Bản quét | Kích thước 1 tấm |
+  |---|---|---|
+  | Nhựa đường (đường, vạch sơn, đá ray) | `asphalt_01` | 2,08 m |
+  | Gạch lát vỉa hè | `concrete_pavement` | 1,8 m |
+  | Bê tông (bó vỉa, cầu cạn, mái, cột) | `concrete_floor_worn_001` | 3 m |
+  | Gạch ốp mặt tiền (xoay nằm ngang kiểu Nhật) | `rectangular_facade_tiles` | 2 m |
+  | Vữa mặt tiền | `white_stucco_02` | 1,8 m |
+  | Cỏ công viên (lá rụng mùa thu) | `leafy_grass` | 2 m |
+  | Vỏ cây keyaki | `japanese_zelkova_bark` | 1,8 m |
+
+  `fetch_scans.py` không dùng ảnh nguyên bản. Script làm phẳng chỗ sáng tối lớn trong ảnh chụp (để khi lát lặp không lộ
+  ô vuông) và đưa độ sáng trung bình (albedo) về mức vật lý: nhựa đường 0,10, gạch lát 0,31, bê tông 0,39.
+  Script cũng giảm độ bão hòa để màu do vật liệu quyết định, rồi đóng gói AO/độ nhám/độ cao vào một texture.
+  `tokyo_import.py` đọc `MapData/Textures/sources.json` để đặt tỉ lệ UV theo kích thước thật.
+  Muốn quay về toàn bộ texture sinh bằng code: `python make_textures.py --procedural`, rồi chạy lại `tokyo_import.py --reimport`.
+- **Vật liệu PBR viết bằng HLSL:**
   - Nhựa đường có đá dăm, vết nứt, vệt bánh xe, vạch kẻ mòn, nắp cống. Độ nhám tăng ở góc nhìn sát mặt đường.
     Khi ướt thì vũng nước đọng ở chỗ trũng và gợn sóng theo hạt mưa.
   - Kính mặt tiền có *interior mapping*: nhìn vào thấy phòng có chiều sâu, đồ đạc, rèm, đèn, TV.
@@ -234,7 +256,8 @@ Chọn actor trong level rồi sửa ở bảng *Details*:
   Có thể bạn vẫn cần chỉnh một chút theo mắt (xem phần *Chỉnh theo ý*).
 - **Phần đã được kiểm tra thật:**
   - dữ liệu OSM đã tải về;
-  - texture và mô hình cây, xe buýt được sinh ra và kiểm tra bằng script;
+  - texture và mô hình cây, xe buýt được sinh ra và kiểm tra bằng script. Texture quét đã kiểm tra: lát khít không lộ
+    đường nối, đúng chiều normal DirectX, độ sáng trung bình đúng mức đặt ra;
   - 36 ô `.glb` qua được `check_mesh.py` và gltf-validator của Khronos, 0 lỗi, 0 cảnh báo;
   - ảnh xem thử bằng three.js cho thấy nhà, đường, bó vỉa, cầu cạn, cửa và đèn nằm đúng chỗ.
 - Mặt đất phẳng vì chưa có dữ liệu cao độ. Dốc Dōgenzaka ngoài đời là dốc thật, trong game thì bằng phẳng.
@@ -243,6 +266,10 @@ Chọn actor trong level rồi sửa ở bảng *Details*:
 - Vào nhà là dịch chuyển tới phòng nội thất bên dưới bản đồ. Cửa sổ nhìn từ trong nhà ra là ánh sáng giả, không thấy phố thật.
 
 ## Bản quyền dữ liệu
+
+Texture quét lấy từ **Poly Haven** (https://polyhaven.com), giấy phép **CC0 1.0** (tài sản công cộng, không bắt buộc ghi công).
+Tên từng bản quét, trang gốc và tác giả có trong `MapData/Textures/sources.json`. Cảm ơn Charlotte Baglioni,
+Dario Barresi, Dimitrios Savva và Rico Cilliers.
 
 Dữ liệu bản đồ © **OpenStreetMap contributors**, cấp phép **ODbL 1.0** (https://www.openstreetmap.org/copyright).
 Dòng ghi công này luôn hiện ở góc màn hình trong game, kể cả khi ẩn HUD để chụp ảnh. Đừng xóa nó.

@@ -17,3 +17,6 @@ Unreal/TokyoTrip/.vs/
 Unreal/TokyoTrip/.vsconfig
 Unreal/TokyoTrip/*.sln
 Unreal/TokyoTrip/Content/Python/__pycache__/
+
+# Ban goc tai ve cua fetch_scans.py
+Tools/_scan_cache/

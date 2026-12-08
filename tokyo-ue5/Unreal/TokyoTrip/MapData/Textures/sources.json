@@ -1,0 +1,149 @@
+{
+ "sets": {
+  "Asphalt": {
+   "asset": "asphalt_01",
+   "title": "Asphalt 01",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/asphalt_01",
+   "authors": [
+    "Charlotte Baglioni",
+    "Dario Barresi"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 2.08,
+   "base_m": 4.0,
+   "res": "2k",
+   "stats": {
+    "albedo": 0.102,
+    "ao": 0.715,
+    "rough": 0.66,
+    "rough_scan": 0.77,
+    "height": 0.679
+   }
+  },
+  "Paver": {
+   "asset": "concrete_pavement",
+   "title": "Concrete Pavement",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/concrete_pavement",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 1.8,
+   "base_m": 3.0,
+   "res": "2k",
+   "stats": {
+    "albedo": 0.311,
+    "ao": 0.817,
+    "rough": 0.826,
+    "rough_scan": 0.862,
+    "height": 0.777
+   }
+  },
+  "Concrete": {
+   "asset": "concrete_floor_worn_001",
+   "title": "Concrete Floor Worn 001",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/concrete_floor_worn_001",
+   "authors": [
+    "Dimitrios Savva",
+    "Rico Cilliers"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 3.0,
+   "base_m": 2.0,
+   "res": "2k",
+   "stats": {
+    "albedo": 0.388,
+    "ao": 0.957,
+    "rough": 0.681,
+    "rough_scan": 0.541,
+    "height": 0.521
+   }
+  },
+  "WallTile": {
+   "asset": "rectangular_facade_tiles",
+   "title": "Rectangular Facade Tiles",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/rectangular_facade_tiles",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 2.0,
+   "base_m": 0.9,
+   "res": "2k",
+   "rotated_90": true,
+   "stats": {
+    "bright": 0.46,
+    "ao": 0.867,
+    "rough": 0.707,
+    "rough_scan": 0.934,
+    "height": 0.722
+   }
+  },
+  "Plaster": {
+   "asset": "white_stucco_02",
+   "title": "White Stucco 02",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/white_stucco_02",
+   "authors": [
+    "Dimitrios Savva"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 1.8,
+   "base_m": 1.0,
+   "res": "2k",
+   "stats": {
+    "bright": 0.5,
+    "ao": 0.826,
+    "rough": 0.874,
+    "rough_scan": 0.888,
+    "height": 0.525
+   }
+  },
+  "Grass": {
+   "asset": "leafy_grass",
+   "title": "Leafy Grass",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/leafy_grass",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 2.0,
+   "base_m": 2.0,
+   "res": "2k",
+   "stats": {
+    "albedo": 0.128,
+    "ao": 0.74,
+    "rough": 0.763,
+    "rough_scan": 0.685,
+    "height": 0.594
+   }
+  },
+  "Bark": {
+   "asset": "japanese_zelkova_bark",
+   "title": "Japanese Zelkova Bark",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/japanese_zelkova_bark",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 1.8,
+   "base_m": 1.0,
+   "res": "2k",
+   "stats": {
+    "albedo": 0.173,
+    "ao": 0.924,
+    "rough": 0.792,
+    "rough_scan": 0.683,
+    "height": 0.498
+   }
+  }
+ },
+ "note": "Bo texture quet tu anh that (Poly Haven, CC0). tokyo_import.py nhan UV voi base_m / size_m de texture dung kich thuoc that. Bo nao khong co o day la ban sinh bang code (make_textures.py).",
+ "updated": "2026-12-08"
+}
