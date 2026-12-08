@@ -86,3 +86,11 @@ Mỗi người cần có tài khoản claude.ai riêng.
 ## Chạy thử cục bộ
 
 Component cần `react`, `react-dom` và `lucide-react@0.263.1`, kèm Tailwind CSS v3. Bạn có thể dùng bất kỳ bundler nào (Vite, esbuild…) và mount component mặc định vào trang.
+
+---
+
+# TokyoTrip: game du lịch Shibuya góc nhìn thứ nhất (Unreal Engine 5.7)
+
+Thư mục `tokyo-ue5/` chứa một dự án UE 5.7 bằng C++: đi bộ (và lái xe) quanh khu Shibuya thật, dựng từ dữ liệu
+OpenStreetMap, vào được mọi ngôi nhà. Hướng dẫn cài đặt, phím điều khiển và giới hạn nằm trong
+[`tokyo-ue5/README.md`](tokyo-ue5/README.md). Dữ liệu bản đồ © OpenStreetMap contributors, ODbL.

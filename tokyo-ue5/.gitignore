@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+
+# Node (gltf-validator cho check_mesh.py --khronos)
+Tools/node_modules/
+Tools/package.json
+Tools/package-lock.json
+
+# Unreal: file sinh ra khi build / mo du an
+Unreal/TokyoTrip/Binaries/
+Unreal/TokyoTrip/Intermediate/
+Unreal/TokyoTrip/Saved/
+Unreal/TokyoTrip/DerivedDataCache/
+Unreal/TokyoTrip/Build/
+Unreal/TokyoTrip/.vs/
+Unreal/TokyoTrip/.vsconfig
+Unreal/TokyoTrip/*.sln
+Unreal/TokyoTrip/Content/Python/__pycache__/
