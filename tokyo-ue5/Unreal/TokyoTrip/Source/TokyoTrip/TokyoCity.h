@@ -87,7 +87,8 @@ public:
 
 private:
 	bool LoadWorld();
-	UMaterialInterface* Paint(const FLinearColor& Color, float Roughness, float Metallic, const FLinearColor& Glow, float GlowAtNight);
+	UMaterialInterface* Paint(const FLinearColor& Color, float Roughness = 0.6f, float Metallic = 0.f,
+		const FLinearColor& Glow = FLinearColor::Black, float GlowAtNight = 0.f);
 	UInstancedStaticMeshComponent* MakeISM(UStaticMesh* Mesh, UMaterialInterface* Material, ETokyoUseKind Kind, bool bCollide);
 	void Place(UInstancedStaticMeshComponent* ISM, const FVector& Base, float Yaw, const FVector& Offset, const FVector& SizeCm, int32 Entry);
 	UStaticMeshComponent* AddPart(UStaticMesh* Mesh, const FVector& Base, float Yaw, const FVector& Offset, const FVector& SizeCm,
