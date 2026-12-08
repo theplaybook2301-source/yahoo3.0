@@ -29,7 +29,11 @@ Unreal/TokyoTrip/
 ## Cần có
 
 - Windows 10/11, **Unreal Engine 5.7** (Epic Games Launcher).
-- **Visual Studio 2022**, workload "Game development with C++" (có MSVC và Windows SDK).
+- **Visual Studio 2022** (hoặc chỉ cần *Build Tools for Visual Studio 2022*, không có giao diện soạn code).
+  Trong Visual Studio Installer, tick workload "Desktop development with C++" hoặc "Game development with C++"
+  (có MSVC và Windows SDK). Ở tab *Individual components*, tick thêm **.NET Framework 4.8.1 SDK** và
+  **.NET Framework 4.8.1 targeting pack**. Thiếu hai mục này, Unreal sẽ báo `Could not find NetFxSDK install dir`
+  rồi `TokyoTrip could not be compiled`.
 - Card đồ họa: cấu hình được chỉnh cho RTX 3070 Ti 8 GB. Card yếu hơn vẫn chạy được nếu tắt ray tracing (xem phần Đồ họa).
 - Python 3.10+: chỉ cần khi muốn dựng lại bản đồ. Script trong Unreal dùng Python có sẵn của Editor.
 
