@@ -71,7 +71,11 @@ void ATokyoPlayerController::EnsureLoaded()
 		if (ATokyoDayNight* DN = ATokyoDayNight::Get(this))
 		{
 			DN->SetDay(Day);
-			DN->SetHour(Hour);
+			// Ban do hoa "gio xanh": luon mo man luc chang vang (tat bStartAtBlueHour de choi tiep gio da luu).
+			if (!DN->bStartAtBlueHour)
+			{
+				DN->SetHour(Hour);
+			}
 		}
 	}
 }

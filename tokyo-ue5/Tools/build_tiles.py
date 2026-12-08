@@ -30,11 +30,14 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, unary_union
 
+import street_props as props
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_IN = os.path.join(ROOT, "Data", "shibuya_osm.json.gz")
 DEFAULT_TILES = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Tiles")
 DEFAULT_WORLD = os.path.join(ROOT, "Unreal", "TokyoTrip", "Content", "MapData", "shibuya_world.json")
+DEFAULT_ATLAS = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Textures", "atlas.json")
 
 TILE = 250.0          # canh o (m)
 CORE = 550.0          # nua canh vung choi chinh (1,1 km): nha trong vung nay co cua vao
@@ -55,6 +58,15 @@ MATERIALS = {
     "Rail":     (0.36, 0.33, 0.30, 1.0),
     "Marking":  (0.95, 0.95, 0.93, 1.0),
     "Bridge":   (0.58, 0.58, 0.58, 1.0),
+    # do vat (street_props.py); UV1 cua cac slot nay do street_props ghi truc tiep
+    "Concrete": (0.55, 0.55, 0.53, 1.0),   # UV1.x = tong mau (0 sang, 1 vua, 2 toi)
+    "Metal":    (0.60, 0.60, 0.62, 1.0),   # UV1.x = mau son (xem METAL_PALETTE trong tokyo_import.py)
+    "Sign":     (0.90, 0.20, 0.20, 1.0),   # UV0 = toa do trong atlas bien hieu, UV1 = (o atlas, so ngau nhien)
+    "Screen":   (0.10, 0.10, 0.12, 1.0),   # UV0 = 0..1 tren man hinh, UV1.x = so hieu man hinh
+    "Wire":     (0.05, 0.05, 0.05, 1.0),
+    "Signal":   (0.10, 0.60, 0.30, 1.0),   # UV1 = (loai den, pha)
+    "Tactile":  (0.80, 0.60, 0.05, 1.0),
+    "Manhole":  (0.15, 0.15, 0.15, 1.0),
 }
 
 # Loai noi that - thu tu khop voi ETokyoPlace trong TokyoData.h
@@ -211,16 +223,19 @@ def G(x, y, z):
 
 
 class Mesh:
-    __slots__ = ("pos", "nrm", "uv", "col", "idx")
+    """Luoi tam giac cua mot slot vat lieu. uv1/uv2 = None: UV1 lay tu mau dinh (kieu mat tien, cua hang)."""
+    __slots__ = ("pos", "nrm", "uv", "col", "idx", "uv1", "uv2")
 
     def __init__(self):
-        self.pos, self.nrm, self.uv, self.col, self.idx = [], [], [], [], []
+        self.pos, self.nrm, self.uv, self.col, self.idx, self.uv1, self.uv2 = [], [], [], [], [], [], []
 
-    def vert(self, p, n, uv, c):
+    def vert(self, p, n, uv, c, uv1=None, uv2=None):
         self.pos.append(p)
         self.nrm.append(n)
         self.uv.append(uv)
         self.col.append(c)
+        self.uv1.append(uv1)
+        self.uv2.append(uv2)
         return len(self.pos) - 1
 
     def tris(self):
@@ -234,8 +249,8 @@ def tri_ccw(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 
 
-def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4):
-    """Mat phang nam ngang (co the co lo) o do cao z."""
+def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4, uv1=None, uv1_fn=None):
+    """Mat phang nam ngang (co the co lo) o do cao z. uv1_fn(x, y) -> UV1 rieng tung dinh."""
     if poly.is_empty or poly.area < min_area:
         return
     try:
@@ -249,7 +264,7 @@ def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4):
         key = (round(p[0], 4), round(p[1], 4))
         v = index.get(key)
         if v is None:
-            v = mesh.vert(G(p[0], p[1], z), n, (p[0], p[1]), color)
+            v = mesh.vert(G(p[0], p[1], z), n, (p[0], p[1]), color, uv1_fn(p[0], p[1]) if uv1_fn else uv1)
             index[key] = v
         return v
 
@@ -267,7 +282,7 @@ def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4):
             mesh.idx.extend((i0, i1, i2))
 
 
-def add_wall(mesh, p0, p1, z0a, z1a, z0b=None, z1b=None, u0=0.0, color=WHITE):
+def add_wall(mesh, p0, p1, z0a, z1a, z0b=None, z1b=None, u0=0.0, color=WHITE, uv1=None, uv2=None):
     """Tuong dung tu p0 den p1, mat quay sang ben phai huong p0->p1.
     z0a/z1a: day/dinh tai p0; z0b/z1b: day/dinh tai p1 (mac dinh bang p0)."""
     if z0b is None:
@@ -280,10 +295,10 @@ def add_wall(mesh, p0, p1, z0a, z1a, z0b=None, z1b=None, u0=0.0, color=WHITE):
         return u0
     n = G(dy / length, -dx / length, 0.0)
     u1 = u0 + length
-    a = mesh.vert(G(p0[0], p0[1], z0a), n, (u0, z0a), color)
-    b = mesh.vert(G(p1[0], p1[1], z0b), n, (u1, z0b), color)
-    c = mesh.vert(G(p1[0], p1[1], z1b), n, (u1, z1b), color)
-    d = mesh.vert(G(p0[0], p0[1], z1a), n, (u0, z1a), color)
+    a = mesh.vert(G(p0[0], p0[1], z0a), n, (u0, z0a), color, uv1, uv2)
+    b = mesh.vert(G(p1[0], p1[1], z0b), n, (u1, z0b), color, uv1, uv2)
+    c = mesh.vert(G(p1[0], p1[1], z1b), n, (u1, z1b), color, uv1, uv2)
+    d = mesh.vert(G(p0[0], p0[1], z1a), n, (u0, z1a), color, uv1, uv2)
     mesh.idx.extend((a, b, c, a, c, d))
     return u1
 
@@ -879,6 +894,12 @@ def write_glb(path, name, meshes):
         # duoc ghi them vao UV1 duoi dang so nguyen: u = kieu 0..7, v = 1 neu tang tret la cua hang.
         uv1 = np.stack([np.floor(col[:, 1].astype(np.float32) / 255.0 * 8.0),
                         (col[:, 2] > 127).astype(np.float32)], axis=1).astype(np.float32)
+        own = [i for i, v in enumerate(m.uv1) if v is not None]
+        if own:
+            uv1[own] = np.asarray([m.uv1[i] for i in own], dtype=np.float32)
+        has_uv2 = any(v is not None for v in m.uv2)
+        if has_uv2:
+            uv2 = np.asarray([v if v is not None else (0.0, 0.0) for v in m.uv2], dtype=np.float32)
         idx = np.asarray(m.idx, dtype=np.uint32)
         if idx.max() < 65535:
             idx_bytes, ictype = idx.astype(np.uint16).tobytes(), 5123
@@ -890,14 +911,16 @@ def write_glb(path, name, meshes):
         a_uv = add_acc(add_view(uv.tobytes(), 34962), 5126, len(uv), "VEC2")
         a_col = add_acc(add_view(col.tobytes(), 34962), 5121, len(col), "VEC4", normalized=True)
         a_uv1 = add_acc(add_view(uv1.tobytes(), 34962), 5126, len(uv1), "VEC2")
+        a_uv2 = add_acc(add_view(uv2.tobytes(), 34962), 5126, len(uv2), "VEC2") if has_uv2 else None
         a_idx = add_acc(add_view(idx_bytes, 34963), ictype, len(idx), "SCALAR")
         materials.append({
             "name": mat,
             "pbrMetallicRoughness": {"baseColorFactor": list(MATERIALS[mat]), "metallicFactor": 0.0, "roughnessFactor": 0.85},
         })
-        prims.append({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "TEXCOORD_1": a_uv1,
-                                     "COLOR_0": a_col},
-                      "indices": a_idx, "material": len(materials) - 1, "mode": 4})
+        attrs = {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "TEXCOORD_1": a_uv1, "COLOR_0": a_col}
+        if a_uv2 is not None:
+            attrs["TEXCOORD_2"] = a_uv2
+        prims.append({"attributes": attrs, "indices": a_idx, "material": len(materials) - 1, "mode": 4})
     if not prims:
         return False
     gltf = {
@@ -936,7 +959,14 @@ def main():
     ap.add_argument("--input", default=DEFAULT_IN)
     ap.add_argument("--tiles", default=DEFAULT_TILES)
     ap.add_argument("--world", default=DEFAULT_WORLD)
+    ap.add_argument("--atlas", default=DEFAULT_ATLAS, help="atlas.json do make_textures.py tao")
     a = ap.parse_args()
+    atlas = {}
+    if os.path.exists(a.atlas):
+        with open(a.atlas, encoding="utf-8") as f:
+            atlas = json.load(f)
+    else:
+        print(f"Chua co {a.atlas}: chay make_textures.py truoc de co bien hieu va man hinh.")
     t_start = time.time()
 
     with gzip.open(a.input, "rt", encoding="utf-8") as f:
@@ -1038,10 +1068,27 @@ def main():
         if foot_overlay else Polygon()
     rail_area = unary_union([buf(w) for w in rail_ground]).difference(road_area) if rail_ground else Polygon()
 
+    car_lines = [LineString(w.coords) for w in car_ground]
+    car_tree = STRtree(car_lines)
+
+    def road_uv1(x, y):
+        """Toa do lan duong: (lech sang trai so voi tim duong (m), quang duong doc duong (m))."""
+        pt = Point(x, y)
+        j = int(car_tree.nearest(pt))
+        line = car_lines[j]
+        s = line.project(pt)
+        q = line.interpolate(s)
+        q2 = line.interpolate(min(line.length, s + 0.5))
+        q1 = line.interpolate(max(0.0, s - 0.5))
+        tx, ty = q2.x - q1.x, q2.y - q1.y
+        L = math.hypot(tx, ty) or 1.0
+        off = (tx * (y - q.y) - ty * (x - q.x)) / L
+        return (round(off, 3), round(s, 2))
+
     for (ix, iy), m in tiles.items():
         tb = box(ix * TILE, iy * TILE, (ix + 1) * TILE, (iy + 1) * TILE)
         for p in polys_of(car_area.intersection(tb)):
-            add_flat(m["Road"], p, 0.0)
+            add_flat(m["Road"], p, 0.0, uv1_fn=road_uv1)
         for p in polys_of(ped_area.difference(car_area).intersection(tb)):
             add_flat(m["Footway"], p, 0.0)
         for p in polys_of(tb.difference(road_area)):
@@ -1117,7 +1164,31 @@ def main():
     for i, w in enumerate(elevated):
         build_elevated(w, meshes_at, zbias=(w.id % 7) * 0.004, limit=extent)
 
-    # ---- nha: tuong + mai
+    # ---- nha: tuong + mai (+ tuong chan mai, may moc tren mai, ban cong)
+    class Ctx:
+        pass
+
+    ctx = Ctx()
+    ctx.hash01 = hash01
+    ctx.meshes_at = meshes_at
+    ctx.extent = extent
+    ctx.ue_xy = ue_xy
+    ctx.ue_yaw = ue_yaw
+    sign_cells = atlas.get("signs", [])
+    ctx.sign_h = [(i, c["rect"]) for i, c in enumerate(sign_cells) if c.get("horizontal")] or [(0, [0.0, 0.0, 0.25, 0.0625])]
+    ctx.sign_v = [(i, c["rect"]) for i, c in enumerate(sign_cells) if not c.get("horizontal")] or [(32, [0.0, 0.5, 0.0625, 0.25])]
+
+    def other_building(probe, b):
+        for i in bld_tree.query(probe, predicate="intersects"):
+            o = blds[int(i)]
+            if o is not b and o.poly.intersection(probe).area > 0.3:
+                return True
+        return False
+
+    ctx.other_building = other_building
+    ctx.in_road = lambda x, y: car_area.contains(Point(x, y))
+    ctx.faces_road = lambda x, y: road_area.distance(Point(x, y)) < 2.0
+
     def draw_building(b):
         m = meshes_at((b.poly.representative_point().x, b.poly.representative_point().y))
         color = (int(hash01("c", b.id) * 255), int((b.style + 0.5) / 8.0 * 255), 255 if b.shop else 0, 255)
@@ -1125,14 +1196,16 @@ def main():
         if poly.is_empty or not isinstance(poly, Polygon):
             return
         z0, z1 = b.min_height, b.height
+        top = props.building_top(ctx, m, b, poly, z1, color, add_wall, add_flat)
+        info = (round(z1, 2), round(z0, 2))      # UV2: shader biet mai o dau (khong ve cua so tren tuong chan)
         for ring in [poly.exterior] + list(poly.interiors):
             c = list(ring.coords)
             u = 0.0
             for p0, p1 in zip(c[:-1], c[1:]):
-                u = add_wall(m["Facade"], p0, p1, z0, z1, u0=u, color=color)
-        add_flat(m["Roof"], poly, z1, color)
+                u = add_wall(m["Facade"], p0, p1, z0, top, u0=u, color=color, uv2=info)
         if z0 > 0.05:
             add_flat(m["Roof"], poly, z0, color, up=False)
+        props.balconies(ctx, m, b, poly)
 
     for b in blds:
         if not b.has_parts:
@@ -1280,6 +1353,68 @@ def main():
             postboxes.append([*ue_xy(px, py), ue_yaw(fx, fy)])
             taken.append((px, py))
     print(f"May ban nuoc: {len(vending)}, hom thu: {len(postboxes)}")
+
+    # ---- do vat duong pho (street_props.py)
+    scramble_pt = None
+    for nid, tags in osm.node_tags.items():
+        if tags.get("name") == "渋谷駅前" and tags.get("highway") == "crossing":
+            scramble_pt = osm.nodes[nid]
+            break
+    ctx.scramble = scramble_pt or proj(35.659482, 139.700560)
+    ctx.is_free = is_free
+    ctx.near_lamp = near_lamp
+    door_grid = defaultdict(list)
+    for (dx_, dy_, _, _, _) in door_spots:
+        door_grid[(int(dx_ // 10), int(dy_ // 10))].append((dx_, dy_))
+
+    def near_door(x, y, r):
+        gx, gy = int(x // 10), int(y // 10)
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                for (qx, qy) in door_grid[(gx + ox, gy + oy)]:
+                    if (qx - x) ** 2 + (qy - y) ** 2 < r * r:
+                        return True
+        return False
+
+    ctx.near_door = near_door
+
+    def pole_ok(x, y):
+        pt = Point(x, y)
+        return not car_area.contains(pt) and not bld_union.intersects(pt.buffer(0.25)) and not near_lamp(x, y, 1.0)
+
+    ctx.pole_ok = pole_ok
+
+    def blocked(x0, y0, x1, y1):
+        ln = LineString([(x0, y0), (x1, y1)])
+        for i in bld_tree.query(ln, predicate="intersects"):
+            if blds[int(i)].poly.intersection(ln).length > 0.4:
+                return True
+        return False
+
+    ctx.blocked = blocked
+    crossings = [w for w in ped_ground if w.cls == "crossing"]
+    crossing_lines = [LineString(w.coords) for w in crossings] or [LineString([(1e6, 1e6), (1e6 + 1, 1e6)])]
+    crossing_tree = STRtree(crossing_lines)
+    junction_pts = defaultdict(list)
+    for w in car_ground:
+        for n in w.nodes:
+            if junction[n] > 1 and n in osm.nodes:
+                jx, jy = osm.nodes[n]
+                for ox in (-1, 0, 1):
+                    for oy in (-1, 0, 1):
+                        junction_pts[(int(jx // 30) + ox, int(jy // 30) + oy)].append((jx, jy))
+    n_blade, n_wsign, n_rsign = props.shop_signs(ctx, door_spots, None)
+    screen_rows = props.screens(ctx, [b for b in blds if b.core])
+    n_poles, n_spans = props.utility_poles(ctx, car_ground)
+    n_heads = props.traffic_signals(ctx, osm, car_ground)
+    n_rails = props.guard_rails(ctx, car_ground, crossing_tree, crossing_lines, junction_pts)
+    n_tactile = props.tactile_strips(ctx, crossings)
+    n_manhole = props.manholes(ctx, car_ground, crossing_tree)
+    tree_rows = props.trees(ctx, osm, car_ground, park_area, crossing_tree)
+    bus_rows = props.buses(ctx, osm, car_ground, car_tree, car_lines)
+    print(f"Bien hieu: {n_blade} bien dung, {n_wsign} bien ngang, {n_rsign} bien tren mai; man hinh LED: {len(screen_rows)}")
+    print(f"Cot dien: {n_poles} ({n_spans} nhip day), den giao thong: {n_heads}, rao: {n_rails} doan, "
+          f"gach dan duong: {n_tactile}, nap cong: {n_manhole}, cay: {len(tree_rows)}, xe buyt: {len(bus_rows)}")
 
     # ---- cho dau xe (bai do mat dat)
     for poly in parking_polys:
@@ -1479,11 +1614,18 @@ def main():
         "spawn": spawn_row,
         "car_spawn": car_spawn or [*ue_xy(scramble_xy[0] + 20.0, scramble_xy[1]), 0.0],
         "scramble": [*ue_xy(*scramble_xy)],
+        "trees": tree_rows,
+        "buses": bus_rows,
+        "screens": screen_rows,
+        "screen_frames": [f["avg"] for f in atlas.get("screens", [])],
         "stats": {
             "buildings": len(blds), "buildings_core": sum(b.core for b in blds), "doors": len(doors),
             "places": dict(place_count), "triangles": total_tris, "tiles": len(tile_rows),
             "lamps": len(lamps), "vending": len(vending), "postboxes": len(postboxes), "parking": len(parking_spots),
-            "curb_segments": n_curb, "zebra_bars": n_zebra,
+            "curb_segments": n_curb, "zebra_bars": n_zebra, "blade_signs": n_blade, "wall_signs": n_wsign,
+            "roof_signs": n_rsign, "screens": len(screen_rows), "poles": n_poles, "wire_spans": n_spans,
+            "signal_heads": n_heads, "guard_rails": n_rails, "tactile": n_tactile, "manholes": n_manhole,
+            "trees": len(tree_rows), "buses": len(bus_rows),
         },
     }
     os.makedirs(os.path.dirname(a.world), exist_ok=True)

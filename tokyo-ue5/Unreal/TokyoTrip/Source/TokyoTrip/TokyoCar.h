@@ -13,6 +13,9 @@ class USpringArmComponent;
 class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
+class USpotLightComponent;
+class UPointLightComponent;
+class UMaterialInterface;
 
 UCLASS()
 class TOKYOTRIP_API UTokyoWheelFront : public UChaosVehicleWheel
@@ -60,6 +63,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
 	FVector CabinOffset = FVector(-10.f, 36.f, 108.f);
 
+	/** Son clear coat (M_TokyoCarPaint: lop son kim loai co vay nhu + lop bong trong suot) cho cac slot than xe. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
+	TSoftObjectPtr<UMaterialInterface> PaintMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
+	FLinearColor PaintColor = FLinearColor(0.35f, 0.015f, 0.02f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
+	float PaintMetallic = 0.6f;
+
+	/** Quang thong moi den pha (lm) khi troi toi va co nguoi lai. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
+	float HeadlightLumens = 1400.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tokyo|Car")
+	TObjectPtr<USpotLightComponent> HeadLeft;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tokyo|Car")
+	TObjectPtr<USpotLightComponent> HeadRight;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tokyo|Car")
+	TObjectPtr<UPointLightComponent> TailLight;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tokyo|Car")
 	TObjectPtr<USpringArmComponent> ChaseArm;
 
@@ -75,6 +101,9 @@ public:
 
 private:
 	void ApplyCarSetup();
+	void ApplyPaint();
+	void PlaceLamps();
+	void UpdateLamps();
 	void AssignWheelBones();
 	void SetCabinView(bool bCabin);
 	UInputAction* NewAction(EInputActionValueType Type);
@@ -105,5 +134,6 @@ private:
 
 	bool bCabinView = false;
 	bool bSetupDone = false;
+	float BrakeLamp = 0.f;
 	FRotator CabinLook = FRotator::ZeroRotator;
 };

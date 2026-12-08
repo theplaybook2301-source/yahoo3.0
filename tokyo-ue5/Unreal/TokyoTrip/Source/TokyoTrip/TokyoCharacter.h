@@ -41,6 +41,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo") float ThrowSpeed = 1400.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo") float MaxLiftKg = 60.f;
 
+	/** Nhip buoc dau nhe khi di/chay va rung tay rat nhe (camera cam tay tu nhien). 0 = tat. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float HeadBob = 1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float HandShake = 1.f;
+
+	/** Lam muot chuot (giay); 0 = khong lam muot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float LookSmoothing = 0.025f;
+
+	/** Do sau truong anh nhe, tu lay net vao vat o giua man hinh. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") bool bAutoFocus = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float FocusFStop = 2.0f;
+
 	void DropHeld();
 	bool IsHolding() const;
 	void SetFlashlight(bool bOn);
@@ -53,6 +64,8 @@ private:
 	ATokyoPlayerController* TokyoPC() const;
 	void UpdateFocus();
 	void UpdateHeld();
+	void UpdateCameraFeel(float DeltaSeconds);
+	void ApplyLook(float DeltaSeconds);
 
 	void OnMove(const FInputActionValue& Value);
 	void OnLook(const FInputActionValue& Value);
@@ -73,6 +86,7 @@ private:
 	void OnMenuDown();
 	void OnCancel();
 	void OnSkipHour();
+	void OnWeather();
 
 	UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Mapping;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> MoveAction;
@@ -92,7 +106,15 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> DownAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> CancelAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HourAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> WeatherAction;
 
 	float HoldDistance = 160.f;
 	float MenuNavCooldown = 0.f;
+	FVector2D PendingLook = FVector2D::ZeroVector;
+	float BobPhase = 0.f;
+	float BobBlend = 0.f;
+	float ShakeTime = 0.f;
+	float FocusDistance = 1500.f;
+	float FocusTarget = 1500.f;
+	float FocusTimer = 0.f;
 };

@@ -95,6 +95,7 @@ ATokyoCity::ATokyoCity()
 	ConeMesh = ConeFinder.Object;
 
 	PaintMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoPaint.M_TokyoPaint")));
+	CarPaintMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoCarPaint.M_TokyoCarPaint")));
 }
 
 ATokyoCity* ATokyoCity::Get(const UObject* WorldContext)
@@ -503,7 +504,24 @@ void ATokyoCity::SpawnCars()
 		return;
 	}
 	UWorld* World = GetWorld();
-	auto SpawnOne = [this, World](const FVector& Location, float Yaw)
+	// Mau xe thuong gap o Tokyo (mau co so tuyen tinh, do kim loai): trang ngoc trai, bac, den, xam, do, xanh dam, xanh nhat.
+	struct FCarColor
+	{
+		FLinearColor Color;
+		float Metallic;
+	};
+	static const FCarColor Palette[] = {
+		{ FLinearColor(0.78f, 0.78f, 0.76f), 0.25f },
+		{ FLinearColor(0.80f, 0.80f, 0.80f), 0.0f },
+		{ FLinearColor(0.52f, 0.53f, 0.55f), 0.9f },
+		{ FLinearColor(0.012f, 0.012f, 0.014f), 0.5f },
+		{ FLinearColor(0.08f, 0.085f, 0.09f), 0.8f },
+		{ FLinearColor(0.33f, 0.012f, 0.018f), 0.6f },
+		{ FLinearColor(0.018f, 0.035f, 0.11f), 0.7f },
+		{ FLinearColor(0.22f, 0.36f, 0.45f), 0.4f },
+	};
+	int32 ColorIndex = 0;
+	auto SpawnOne = [this, World, &ColorIndex](const FVector& Location, float Yaw)
 	{
 		const FTransform T(FRotator(0.f, Yaw, 0.f), Location + FVector(0.f, 0.f, 80.f));
 		ATokyoCar* Car = World->SpawnActorDeferred<ATokyoCar>(ATokyoCar::StaticClass(), T, nullptr, nullptr,
@@ -512,6 +530,14 @@ void ATokyoCity::SpawnCars()
 		{
 			Car->CarMesh = CarMesh;
 			Car->CarAnimClass = CarAnimClass;
+			if (!CarPaintMaterial.IsNull())
+			{
+				const FCarColor& C = Palette[(ColorIndex * 5 + 3) % UE_ARRAY_COUNT(Palette)];
+				Car->PaintMaterial = CarPaintMaterial;
+				Car->PaintColor = C.Color;
+				Car->PaintMetallic = C.Metallic;
+			}
+			++ColorIndex;
 			Car->FinishSpawning(T);
 		}
 		return Car != nullptr;

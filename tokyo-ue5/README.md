@@ -5,7 +5,12 @@ Bản đồ là khu Shibuya thật, khoảng 1,4 × 1,4 km quanh giao lộ Scram
 Ngôi nhà nào cũng có cửa để vào. Trong nhà có konbini, quán ramen và sushi, quán cà phê, izakaya, phòng karaoke, cửa hàng
 lưu niệm, ngân hàng, đền thần đạo, nhà ga, văn phòng và căn hộ chiếu tatami.
 
-Không có NPC, không có thương hiệu hay logo thật. Biển hiệu là các mảng màu phát sáng về đêm.
+Không có NPC, không có thương hiệu hay logo thật. Chữ trên biển hiệu và màn hình là chữ Nhật chung chung, tên hiệu hư cấu.
+
+**Bản đồ họa "giờ xanh":** game mở màn lúc chạng vạng (mặt trời dưới chân trời 3,5°), giống ảnh Shibuya Scramble lúc hoàng hôn.
+Trời xanh thẫm, 17 màn hình LED lớn đổi hình và hắt màu xuống mặt đường. Mặt đường vừa tạnh mưa còn ướt, phản chiếu biển hiệu.
+Hàng cây keyaki, ginkgo và phong đang vàng đỏ, xe buýt đỗ bật đèn, sương mù thể tích quanh đèn.
+Mọi texture và mô hình đều sinh bằng code, không cần tải asset ngoài.
 
 ## Trong thư mục này
 
@@ -14,16 +19,23 @@ README.md                  file này
 Data/shibuya_osm.json.gz   dữ liệu OSM thô đã tải (© OpenStreetMap contributors, ODbL)
 Tools/
   fetch_osm.py             tải dữ liệu OSM (Overpass, nếu lỗi thì dùng API chính của OSM)
+  make_textures.py         sinh 39 texture PBR bằng code (nhựa đường, gạch lát, bê tông, tường, vỏ cây, lá,
+                           nắp cống, gạch dẫn đường, biển hiệu, 16 khung hình màn hình LED) + atlas.json
+  make_props.py            sinh mô hình cây (keyaki, ginkgo, phong), xe buýt và ống mưa (.glb)
   build_tiles.py           dựng 36 ô bản đồ .glb và file thế giới shibuya_world.json
+  street_props.py          đồ vật phố gắn vào các ô: biển hiệu, màn hình LED, cột điện, dây điện, đèn giao thông,
+                           rào chắn, gạch dẫn đường, nắp cống, máy lạnh/bồn nước trên mái, vị trí cây và xe buýt
   check_mesh.py            kiểm tra các ô .glb và file JSON (thêm --khronos: chạy gltf-validator chính thức)
-  requirements.txt         numpy, shapely
+  requirements.txt         numpy, shapely, Pillow
 Unreal/TokyoTrip/
   TokyoTrip.uproject       dự án UE 5.7 (C++)
   Config/                  cấu hình đồ họa cho RTX 3070 Ti, TSR 67%, texture pool 3 GB
-  Source/TokyoTrip/        11 class C++ chính (xem bên dưới)
-  Content/Python/tokyo_import.py   script chạy trong Editor: tạo vật liệu, nhập bản đồ, dựng level
-  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu
+  Source/TokyoTrip/        12 class C++ chính (xem bên dưới)
+  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 28 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
+  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình
   MapData/Tiles/T_xx_yy.glb  36 ô bản đồ (250 × 250 m mỗi ô)
+  MapData/Textures/        texture do make_textures.py sinh ra
+  MapData/Props/           cây, xe buýt, ống mưa do make_props.py sinh ra
 ```
 
 ## Cần có
@@ -46,13 +58,17 @@ Unreal/TokyoTrip/
 3. **(Nên làm) Thêm xe.** Content Browser → *Add* → *Add Feature or Content Pack* → chọn gói **Vehicle** (Blueprint) → *Add to Project*.
    Script ở bước 4 tự tìm `SKM_SportsCar` và `ABP_SportsCar`. Không có gói này thì game vẫn chạy, chỉ là không có xe.
 4. **Dựng bản đồ.** Chọn *Tools* → *Execute Python Script…* → chọn `Content/Python/tokyo_import.py`.
-   (Hoặc gõ `py "Content/Python/tokyo_import.py"` trong Output Log, ở chế độ Python.)
+   (Hoặc gõ `py "Content/Python/tokyo_import.py" --reimport` trong Output Log, ở chế độ Python.
+   Nếu bạn đã dựng bản đồ từ bản cũ, **bắt buộc dùng `--reimport`** để nhập lại các ô có đồ vật phố mới.)
    Script làm các việc sau:
-   - tạo `MPC_TokyoTime` (Night, Hour) và 12 vật liệu trong `/Game/Tokyo/Materials`;
+   - nhập 39 texture vào `/Game/Tokyo/Textures` (đúng kiểu sRGB/normal/mask);
+   - tạo `MPC_TokyoTime` (Night, Hour, Clock, Wetness, Rain, Season, Wind) và 28 vật liệu PBR trong `/Game/Tokyo/Materials`;
    - nhập 36 ô `.glb` với Nanite, va chạm kiểu "complex as simple" và UV 32 bit, rồi gắn vật liệu theo tên slot;
+   - nhập cây, xe buýt, ống mưa vào `/Game/Tokyo/Props`;
    - so khung bao của từng ô với `shibuya_world.json`, tự sửa nếu trục bị đảo khi nhập glTF;
-   - tạo level `/Game/Shibuya` với các ô bản đồ, `TokyoCity`, `TokyoDayNight`, `PlayerStart` ở tượng Hachikō, mặt trời,
-     SkyAtmosphere, SkyLight, sương mù, mây và Post Process, rồi lưu level.
+   - tạo level `/Game/Shibuya` với các ô bản đồ, `TokyoCity`, `TokyoDayNight`, `TokyoStreetDressing` (cây, xe buýt,
+     đèn màn hình), `PlayerStart` ở tượng Hachikō, mặt trời 85.000 lux, SkyAtmosphere, SkyLight, sương mù thể tích,
+     mây và Post Process, rồi lưu level.
 
    Lần đầu mất vài phút để build Nanite và biên dịch shader. Chạy lại script bao nhiêu lần cũng được:
    các actor do script đặt (tag `TokyoImport`) sẽ được xóa rồi đặt lại.
@@ -74,6 +90,7 @@ Unreal/TokyoTrip/
 | Trợ giúp | H hoặc F1 | Menu |
 | Chọn trong menu | ↑ ↓ hoặc con lăn chuột, E để chọn, Q để thoát | D-pad, X, B |
 | Tua nhanh 1 giờ | T | |
+| Đổi thời tiết (quang → nhiều mây → mưa → mưa giông) | **R** | |
 | **Lái xe:** ga / phanh-lùi / lái | W / S / A D (hoặc phím mũi tên) | RT / LT / cần trái |
 | Phanh tay, đổi camera (trong cabin ↔ sau xe), xuống xe | Space, C, E | B, Y, X |
 
@@ -94,17 +111,25 @@ Xe chạy bên trái đường và ghế lái ở bên phải, như ở Nhật.
 - **Sổ đóng dấu (6 con dấu):** giao lộ Scramble, tượng Hachikō, tượng Moyai, cổng phố Center Gai, dốc Dōgenzaka,
   đền Konnō Hachimangū. La bàn trên HUD chỉ đường tới con dấu gần nhất.
 - **Nhật ký (17 việc):** băng qua Scramble, mua đồ ở konbini, rút quẻ omikuji, hát karaoke, lái xe một vòng, dạo phố đêm…
-- **Ngày và đêm:** mặt trời đi theo đúng quỹ đạo ở Tokyo (vĩ độ 35,66°, giờ JST). Về đêm có 1.233 đèn đường,
-  cửa sổ và biển hiệu sáng lên. Chỉ khoảng 48 đèn gần bạn nhất là đèn thật, nên game vẫn nhẹ.
+- **Ngày và đêm:** mặt trời đi theo đúng quỹ đạo ở Tokyo (vĩ độ 35,66°, giờ JST). Game mở màn ở "giờ xanh" của ngày hôm nay.
+  Thời gian trôi chậm: 1 giờ trong game bằng 10 phút thật. Về đêm có 1.233 đèn đường, cửa sổ và biển hiệu sáng lên.
+  Chỉ khoảng 48 đèn đường gần bạn nhất là đèn thật, nên game vẫn nhẹ.
+- **Thời tiết:** bấm R. Khi mưa, đường ướt dần và vũng nước gợn sóng vì hạt mưa.
+  Sương dày lên và trời tối hơn, cửa hàng bật đèn sớm. Tạnh mưa thì mặt đường khô dần trong khoảng 15 phút.
 - Tiến trình được tự lưu.
 
 ## Dựng lại bản đồ (tùy chọn)
+
+Chạy đúng thứ tự này (build_tiles.py đọc `atlas.json` do make_textures.py tạo):
 
 ```bash
 cd Tools
 pip install -r requirements.txt
 python fetch_osm.py                 # tải lại OSM -> ../Data/shibuya_osm.json.gz (có thể bỏ qua: file đã có sẵn)
-python build_tiles.py               # -> Unreal/TokyoTrip/MapData/Tiles/*.glb + Content/MapData/shibuya_world.json
+python make_textures.py             # -> MapData/Textures/*.jpg|png + atlas.json (cần font Nhật: IPAGothic, Noto CJK
+                                    #    hoặc Meiryo của Windows; chỉ định bằng --font duong/dan/font.ttf)
+python make_props.py                # -> MapData/Props/*.glb (cây, xe buýt, ống mưa)
+python build_tiles.py               # -> MapData/Tiles/*.glb + Content/MapData/shibuya_world.json
 python check_mesh.py                # thêm --khronos nếu đã cài: npm install gltf-validator (trong thư mục Tools)
 ```
 
@@ -139,11 +164,12 @@ Các con số lệch vì dữ liệu OSM hiện tại chi tiết hơn lúc lập
 |---|---|
 | `ATokyoGameMode` | chọn pawn, controller và HUD; tạo City và DayNight nếu level chưa có |
 | `ATokyoPlayerController` | ví, menu mua bán, thang máy, vào/ra nhà, lên/xuống xe, karaoke, lưu game |
-| `ATokyoCharacter` | đi bộ góc nhìn thứ nhất, đèn pin, nhấc và ném đồ vật, chụp ảnh. Input Enhanced tạo hoàn toàn trong code |
-| `ATokyoCar` | xe Chaos Vehicles, camera trong cabin (ghế phải) và camera sau xe |
+| `ATokyoCharacter` | đi bộ góc nhìn thứ nhất, đèn pin, nhấc và ném đồ vật, chụp ảnh. Chuột mượt, nhịp bước và rung tay nhẹ, độ sâu trường ảnh tự lấy nét. Input Enhanced tạo hoàn toàn trong code |
+| `ATokyoCar` | xe Chaos Vehicles, camera trong cabin (ghế phải) và camera sau xe, sơn clear coat, đèn pha LED và đèn phanh |
 | `ATokyoCity` | đọc `shibuya_world.json`: cửa (ISM), đèn đường, máy bán nước, hòm thư, con dấu, tượng Hachikō và Moyai, cổng Center Gai, xe đỗ, tường biên |
 | `ATokyoInterior` | dựng nội thất từ khối cơ bản, đặt 1 km dưới mặt đường; 11 loại phòng |
-| `ATokyoDayNight` | quỹ đạo mặt trời thật của Tokyo, đèn trăng, cập nhật `MPC_TokyoTime` |
+| `ATokyoDayNight` | quỹ đạo mặt trời thật của Tokyo, mở màn ở giờ xanh, thời tiết (phím R), độ ướt mặt đường, mưa quanh camera, sương mù, ánh sáng ô nhiễm đô thị ban đêm, phơi sáng theo giờ, cập nhật `MPC_TokyoTime` |
+| `ATokyoStreetDressing` | 1.175 cây (instanced, lá đung đưa theo gió), 10 xe buýt bật đèn, 17 đèn RectLight hắt màu của màn hình LED theo đúng khung hình đang chiếu |
 | `ATokyoHUD` | HUD vẽ bằng Canvas với font Roboto có dấu tiếng Việt; luôn hiện dòng ghi công OpenStreetMap |
 | `UTravelComponent` | tiền, túi đồ, con dấu, nhật ký |
 | `UTokyoSaveGame` | dữ liệu lưu |
@@ -156,10 +182,44 @@ Thêm vào đó: `TokyoData` (thực đơn, giá, lời karaoke, nhật ký) và
 `Config/DefaultEngine.ini` đã bật sẵn Lumen, ray tracing phần cứng, Virtual Shadow Maps, Nanite, TSR với độ phân giải
 render 67% và texture pool 3 GB.
 
-- **Thiếu FPS:** sửa `r.RayTracing=False` và `r.Lumen.HardwareRayTracing=False`. Lumen vẫn chạy bằng phần mềm.
-- **Muốn nét hơn:** tăng `r.ScreenPercentage` lên 75–100.
-- **Chỉnh độ sáng ban đêm:** mở `M_TokyoFacade` và sửa các tham số `WindowGlow`, `ShopGlow`, `SignGlow`, `LitFraction`.
-  Cũng có thể tạo Material Instance từ vật liệu này.
+### Những gì đã làm cho giống ngoài đời
+
+- **Đơn vị ánh sáng vật lý:** mặt trời 85.000 lux, đèn đường 4.000 lm, cửa sổ, biển hiệu và màn hình tính bằng nit (cd/m²).
+  Nhờ vậy tỉ lệ sáng giữa bầu trời giờ xanh, đèn đường, neon và màn hình giống ngoài đời. Bầu trời do SkyAtmosphere tính
+  (tán xạ Rayleigh + Mie, nhiều hạt bụi kiểu đô thị).
+- **Vật liệu PBR viết bằng HLSL, texture sinh bằng code:**
+  - Nhựa đường có đá dăm, vết nứt, vệt bánh xe, vạch kẻ mòn, nắp cống. Độ nhám tăng ở góc nhìn sát mặt đường.
+    Khi ướt thì vũng nước đọng ở chỗ trũng và gợn sóng theo hạt mưa.
+  - Kính mặt tiền có *interior mapping*: nhìn vào thấy phòng có chiều sâu, đồ đạc, rèm, đèn, TV.
+  - Sơn xe *clear coat*: lớp sơn kim loại có vảy nhũ, lớp bóng trong suốt bên trên, có giọt nước khi mưa.
+  - Lá cây dùng *two-sided foliage*: ánh sáng xuyên qua lá. Lá đung đưa theo gió.
+  - Chống răng cưa cho vạch kẻ, cửa sổ và LED bằng cách lọc theo kích thước điểm ảnh.
+- **Ánh sáng màu từ màn hình LED:** mỗi màn hình có một RectLight đổi màu theo khung hình đang chiếu, hắt xuống đường, xe và mặt tiền.
+- **Lumen GI và phản chiếu bằng ray tracing phần cứng** (hit lighting cho phản chiếu), Virtual Shadow Maps, contact shadow.
+  Sương mù thể tích tạo quầng sáng quanh đèn.
+- **Hậu kỳ:** tonemapper filmic (ACES) của UE5, phơi sáng tự động (đêm tối hơn ngày 1,3 EV), local exposure, bloom, lens flare nhẹ,
+  vignette, quang sai màu, hạt phim nhẹ, motion blur. Độ sâu trường ảnh nhẹ tự lấy nét theo vật ở giữa màn hình.
+  Khử răng cưa bằng TSR, có làm nét nhẹ.
+
+### Chỉnh theo ý
+
+Chọn actor trong level rồi sửa ở bảng *Details*:
+- **TokyoDayNight:** `bStartAtBlueHour` (tắt đi thì dùng `Hour` hoặc giờ trong file lưu), `BlueHourSunElevation`,
+  `GameMinutesPerSecond`, `Weather`, `InitialWetness` (0 = đường khô), `Season` (0 = lá xanh mùa hè, 1 = cuối thu,
+  -1 = theo ngày thật), `NightExposureBias`, `LightPollution`, `SunLux`.
+- **TokyoStreetDressing:** `ScreenNits`, `bScreenShadows` (màn hình đổ bóng: đẹp hơn nhưng nặng hơn), `TreeCullDistance`,
+  `BusHeadLumens`. Sau khi sửa, bấm nút *Rebuild*.
+- **Độ sáng cửa sổ, biển hiệu:** mở `M_TokyoFacade`, `M_TokyoSign`, `M_TokyoScreen` và sửa `WindowGlow`, `ShopGlow`,
+  `SignGlow`, `ScreenGlow` (đơn vị nit), `LitFraction`.
+
+### Thiếu FPS (thử theo thứ tự)
+
+1. Trong Post Process Volume, đổi *Lumen → Ray Lighting Mode* từ *Hit Lighting for Reflections* về *Surface Cache*.
+2. Giảm `r.ScreenPercentage` xuống 58. Nếu có plugin DLSS hoặc FSR thì bật chế độ *Quality* thay cho TSR.
+3. `r.VolumetricFog.GridPixelSize=16` (trong `Config/DefaultEngine.ini`).
+4. Sửa `r.RayTracing=False` và `r.Lumen.HardwareRayTracing=False`. Lumen vẫn chạy bằng phần mềm.
+
+**Muốn nét hơn:** tăng `r.ScreenPercentage` lên 75–100.
 
 ## Giới hạn và rủi ro, nói thẳng
 
@@ -168,13 +228,17 @@ render 67% và texture pool 3 GB.
   Nếu gặp lỗi, Output/Error List của Visual Studio sẽ chỉ đúng dòng cần sửa.
 - **`tokyo_import.py` cũng chưa được chạy trong Editor thật.** Tên thuộc tính Python có thể khác đôi chút giữa các bản 5.x.
   Script bọc các chỗ dễ đổi bằng `try` và ghi cảnh báo vào Output Log, thay vì dừng hẳn.
-  Mã HLSL của 12 vật liệu đã được biên dịch thử bằng trình biên dịch HLSL, nhưng chưa qua trình biên dịch vật liệu của Unreal.
+  Mã HLSL của 28 vật liệu (32 node Custom) đã được biên dịch thử bằng glslangValidator, 0 lỗi, nhưng chưa qua trình biên dịch
+  vật liệu của Unreal. Nếu một vật liệu báo lỗi, Output Log sẽ ghi tên vật liệu và dòng HLSL.
+- **Ánh sáng và màu chưa được ngắm trên máy thật.** Các thông số (lux, nit, phơi sáng) được chọn theo số liệu ngoài đời.
+  Có thể bạn vẫn cần chỉnh một chút theo mắt (xem phần *Chỉnh theo ý*).
 - **Phần đã được kiểm tra thật:**
   - dữ liệu OSM đã tải về;
+  - texture và mô hình cây, xe buýt được sinh ra và kiểm tra bằng script;
   - 36 ô `.glb` qua được `check_mesh.py` và gltf-validator của Khronos, 0 lỗi, 0 cảnh báo;
   - ảnh xem thử bằng three.js cho thấy nhà, đường, bó vỉa, cầu cạn, cửa và đèn nằm đúng chỗ.
 - Mặt đất phẳng vì chưa có dữ liệu cao độ. Dốc Dōgenzaka ngoài đời là dốc thật, trong game thì bằng phẳng.
-- Chưa có cây xanh, chưa có NPC và xe chạy tự động (đúng theo kế hoạch).
+- Không có NPC và xe chạy tự động (đúng theo yêu cầu). Xe buýt chỉ đỗ bên đường.
 - Chiều cao và công năng của nhà là ước lượng khi OSM thiếu thông tin.
 - Vào nhà là dịch chuyển tới phòng nội thất bên dưới bản đồ. Cửa sổ nhìn từ trong nhà ra là ánh sáng giả, không thấy phố thật.
 

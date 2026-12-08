@@ -2,6 +2,7 @@
 #include "TokyoTrip.h"
 #include "TokyoPlayerController.h"
 #include "TokyoUsable.h"
+#include "TokyoDayNight.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -30,6 +31,12 @@ ATokyoCharacter::ATokyoCharacter()
 	Camera->SetRelativeLocation(FVector(0.f, 0.f, 68.f)); // mat cao khoang 1,58 m
 	Camera->bUsePawnControlRotation = true;
 	Camera->SetFieldOfView(85.f);
+	// Do sau truong anh nhe (lay net tu dong trong Tick); cac thong so khac lay tu PostProcessVolume cua level.
+	Camera->PostProcessBlendWeight = 1.f;
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
+	Camera->PostProcessSettings.DepthOfFieldFstop = FocusFStop;
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+	Camera->PostProcessSettings.DepthOfFieldFocalDistance = FocusDistance;
 
 	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(Camera);
@@ -161,6 +168,9 @@ void ATokyoCharacter::BuildInput()
 
 	HourAction = NewAction(EInputActionValueType::Boolean);
 	MapKey(HourAction, EKeys::T);
+
+	WeatherAction = NewAction(EInputActionValueType::Boolean);
+	MapKey(WeatherAction, EKeys::R);
 }
 
 void ATokyoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -193,6 +203,7 @@ void ATokyoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	Input->BindAction(DownAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnMenuDown);
 	Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnCancel);
 	Input->BindAction(HourAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnSkipHour);
+	Input->BindAction(WeatherAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnWeather);
 }
 
 void ATokyoCharacter::PawnClientRestart()
@@ -243,10 +254,26 @@ void ATokyoCharacter::OnLook(const FInputActionValue& Value)
 		return;
 	}
 	const FVector2D Axis = Value.Get<FVector2D>();
-	// Dat truc tiep goc nhin de khong phu thuoc thang do input cu (legacy input scale).
+	// Dat truc tiep goc nhin de khong phu thuoc thang do input cu (legacy input scale); lam muot rat nhe trong Tick.
+	PendingLook += Axis * 2.5f * MouseSensitivity;
+	if (LookSmoothing <= 0.f)
+	{
+		ApplyLook(0.f);
+	}
+}
+
+void ATokyoCharacter::ApplyLook(float DeltaSeconds)
+{
+	if (!Controller || PendingLook.IsNearlyZero(1e-4))
+	{
+		return;
+	}
+	const float Alpha = LookSmoothing > 0.f ? 1.f - FMath::Exp(-DeltaSeconds / LookSmoothing) : 1.f;
+	const FVector2D Step = PendingLook * Alpha;
+	PendingLook -= Step;
 	FRotator R = Controller->GetControlRotation();
-	R.Yaw += Axis.X * 2.5f * MouseSensitivity;
-	R.Pitch = FMath::ClampAngle(R.Pitch + Axis.Y * 2.5f * MouseSensitivity, -85.f, 85.f);
+	R.Yaw += Step.X;
+	R.Pitch = FMath::ClampAngle(R.Pitch + Step.Y, -85.f, 85.f);
 	Controller->SetControlRotation(R);
 }
 
@@ -472,6 +499,23 @@ void ATokyoCharacter::OnSkipHour()
 	}
 }
 
+void ATokyoCharacter::OnWeather()
+{
+	ATokyoPlayerController* PC = TokyoPC();
+	if (PC && PC->IsModal())
+	{
+		return;
+	}
+	if (ATokyoDayNight* DN = ATokyoDayNight::Get(this))
+	{
+		const FString Name = DN->CycleWeather();
+		if (PC)
+		{
+			PC->Toast(FString::Printf(TEXT("Thời tiết: %s"), *Name), FLinearColor(0.6f, 0.85f, 1.f));
+		}
+	}
+}
+
 // ------------------------------------------------------------------ tick
 
 void ATokyoCharacter::Tick(float DeltaSeconds)
@@ -480,9 +524,63 @@ void ATokyoCharacter::Tick(float DeltaSeconds)
 	MenuNavCooldown = FMath::Max(0.f, MenuNavCooldown - DeltaSeconds);
 	if (IsLocallyControlled())
 	{
+		ApplyLook(DeltaSeconds);
 		UpdateFocus();
 		UpdateHeld();
+		UpdateCameraFeel(DeltaSeconds);
 	}
+}
+
+void ATokyoCharacter::UpdateCameraFeel(float DeltaSeconds)
+{
+	// Nhip buoc: mot nhip len xuong moi buoc, mot lan lac ngang moi sai chan (2 buoc).
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const float Speed = static_cast<float>(GetVelocity().Size2D());
+	const bool bGround = Move && Move->IsMovingOnGround();
+	const float Target = bGround ? FMath::Clamp(Speed / FMath::Max(WalkSpeed, 1.f), 0.f, 1.6f) : 0.f;
+	BobBlend = FMath::FInterpTo(BobBlend, Target, DeltaSeconds, 6.f);
+	const float StepsPerSecond = 1.2f + Speed / FMath::Max(WalkSpeed, 1.f) * 0.6f;
+	BobPhase = FMath::Fmod(BobPhase + DeltaSeconds * StepsPerSecond * UE_PI, 4.f * UE_PI);
+	ShakeTime += DeltaSeconds;
+
+	const float B = BobBlend * HeadBob;
+	const float Vertical = FMath::Sin(BobPhase * 2.f) * 0.9f * B;
+	const float Lateral = FMath::Sin(BobPhase) * 0.6f * B;
+	const float Roll = FMath::Sin(BobPhase) * 0.25f * B;
+	const float PitchBob = FMath::Sin(BobPhase * 2.f + 0.6f) * 0.12f * B;
+
+	// Rung tay: nhieu Perlin rat cham, manh hon chut khi dung yen (tho).
+	const float Idle = 1.f - FMath::Clamp(BobBlend, 0.f, 1.f) * 0.5f;
+	const float ShakePitch = FMath::PerlinNoise1D(ShakeTime * 0.37f + 3.1f) * 0.14f * HandShake * Idle;
+	const float ShakeYaw = FMath::PerlinNoise1D(ShakeTime * 0.29f + 17.5f) * 0.10f * HandShake * Idle;
+	const float Breath = FMath::Sin(ShakeTime * 1.6f) * 0.15f * HandShake * Idle;
+
+	Camera->ClearAdditiveOffset();
+	Camera->AddAdditiveOffset(FTransform(FRotator(PitchBob + ShakePitch, ShakeYaw, Roll), FVector(0.f, Lateral, Vertical + Breath)), 0.f);
+
+	// Lay net tu dong: do khoang cach toi vat o tam man hinh, chuyen net muot.
+	if (!bAutoFocus)
+	{
+		Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = false;
+		Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = false;
+		return;
+	}
+	FocusTimer -= DeltaSeconds;
+	if (FocusTimer <= 0.f)
+	{
+		FocusTimer = 0.1f;
+		const FVector Start = Camera->GetComponentLocation();
+		const FVector End = Start + Camera->GetForwardVector() * 8000.f;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TokyoAutoFocus), false, this);
+		FHitResult Hit;
+		FocusTarget = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)
+			? FMath::Max(static_cast<float>(Hit.Distance), 30.f) : 8000.f;
+	}
+	FocusDistance = FMath::FInterpTo(FocusDistance, FocusTarget, DeltaSeconds, 5.f);
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
+	Camera->PostProcessSettings.DepthOfFieldFstop = FocusFStop;
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+	Camera->PostProcessSettings.DepthOfFieldFocalDistance = FocusDistance;
 }
 
 void ATokyoCharacter::UpdateFocus()

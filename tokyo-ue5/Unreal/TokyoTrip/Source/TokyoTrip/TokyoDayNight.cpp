@@ -2,32 +2,62 @@
 #include "TokyoTrip.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Kismet/KismetMaterialLibrary.h"
 #include "EngineUtils.h"
 
 namespace
 {
 	TWeakObjectPtr<ATokyoDayNight> GDayNight;
+
+	// Chu ky chung cua dong ho vat lieu: man hinh 8 s x 16 khung = 128 s, den giao thong 40 s -> BCNN 640 s.
+	constexpr float ClockWrap = 640.f;
+
+	// Ba lop mua: gan (giot to, thua), vua, xa (day, mo).
+	struct FRainLayerDef
+	{
+		float Radius;
+		float Height;
+		float Density;
+		float Bright;
+	};
+	const FRainLayerDef RainDefs[3] = {
+		{ 260.f, 1200.f, 150.f, 0.55f },
+		{ 650.f, 1600.f, 280.f, 0.42f },
+		{ 1500.f, 2400.f, 460.f, 0.30f },
+	};
 }
 
 ATokyoDayNight::ATokyoDayNight()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PrePhysics;
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
 
-	// Anh trang nhe de dem van nhin thay duong; khong lam "mat troi" cua bau troi.
+	// Anh trang rat nhe (lux that); khong lam "mat troi" cua bau troi.
 	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));
 	MoonLight->SetupAttachment(Root);
 	MoonLight->Intensity = 0.f;
 	MoonLight->LightColor = FColor(150, 170, 255);
+	// Trang chi 0,3 lux: bo bong de khong ton them mot ban do bong VSM.
+	MoonLight->SetCastShadows(false);
 
 	TimeCollection = TSoftObjectPtr<UMaterialParameterCollection>(
 		FSoftObjectPath(TEXT("/Game/Tokyo/Materials/MPC_TokyoTime.MPC_TokyoTime")));
+	RainMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Tokyo/Props/RainCylinder.RainCylinder")));
+	RainMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoRain.M_TokyoRain")));
 }
 
 ATokyoDayNight* ATokyoDayNight::Get(const UObject* WorldContext)
@@ -49,10 +79,45 @@ ATokyoDayNight* ATokyoDayNight::Get(const UObject* WorldContext)
 	return nullptr;
 }
 
+FString ATokyoDayNight::WeatherName(ETokyoWeather InWeather)
+{
+	switch (InWeather)
+	{
+	case ETokyoWeather::Cloudy: return TEXT("Nhiều mây");
+	case ETokyoWeather::Rain:   return TEXT("Mưa");
+	case ETokyoWeather::Storm:  return TEXT("Mưa giông");
+	default:                    return TEXT("Trời quang");
+	}
+}
+
+ATokyoDayNight::FWeatherLook ATokyoDayNight::LookFor(ETokyoWeather InWeather)
+{
+	switch (InWeather)
+	{
+	case ETokyoWeather::Cloudy: return { 1.35f, 0.40f, 0.12f, 0.00f, 0.15f };
+	case ETokyoWeather::Rain:   return { 2.00f, 0.15f, 0.30f, 0.65f, 0.30f };
+	case ETokyoWeather::Storm:  return { 2.80f, 0.07f, 0.45f, 1.00f, 0.60f };
+	default:                    return { 1.00f, 1.00f, 0.00f, 0.00f, 0.00f };
+	}
+}
+
 void ATokyoDayNight::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	MoonLight->SetAtmosphereSunLight(false);
+	UWorld* World = GetWorld();
+	if (World && !World->IsGameWorld() && !IsTemplate())
+	{
+		// Xem truoc trong editor: dung gio xanh, thoi tiet, do uot ngay lap tuc.
+		if (bStartAtBlueHour)
+		{
+			Hour = SolveBlueHour();
+		}
+		Wetness = FMath::Max(InitialWetness, LookFor(Weather).Rain > 0.f ? 0.85f : 0.f);
+		FindSceneActors();
+		UpdateWeather(0.f, true);
+		UpdateSky();
+	}
 }
 
 void ATokyoDayNight::BeginPlay()
@@ -65,7 +130,15 @@ void ATokyoDayNight::BeginPlay()
 	{
 		UE_LOG(LogTokyo, Warning, TEXT("Chua co MPC_TokyoTime (chay tokyo_import.py): cua so se khong sang ve dem."));
 	}
+	if (bStartAtBlueHour)
+	{
+		Hour = SolveBlueHour();
+	}
+	Clock = 0.f;
+	Wetness = FMath::Max(InitialWetness, LookFor(Weather).Rain > 0.f ? 0.85f : 0.f);
 	FindSceneActors();
+	BuildRain();
+	UpdateWeather(0.f, true);
 	UpdateSky();
 }
 
@@ -92,6 +165,25 @@ void ATokyoDayNight::FindSceneActors()
 			break;
 		}
 	}
+	if (Fog.IsValid() && BaseFogDensity < 0.f)
+	{
+		if (const UExponentialHeightFogComponent* FC = Fog->GetComponent())
+		{
+			BaseFogDensity = FC->FogDensity;
+			BaseFogExtinction = FC->VolumetricFogExtinctionScale;
+		}
+	}
+	if (!Post.IsValid())
+	{
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			if (It->bUnbound)
+			{
+				Post = *It;
+				break;
+			}
+		}
+	}
 	Clouds.Reset();
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -105,7 +197,19 @@ void ATokyoDayNight::FindSceneActors()
 void ATokyoDayNight::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	AddHours(DeltaSeconds * GameMinutesPerSecond / 60.f);
+	UWorld* World = GetWorld();
+	const bool bGame = World && World->IsGameWorld();
+	Clock = FMath::Fmod(Clock + DeltaSeconds, ClockWrap);
+	if (bGame)
+	{
+		AddHours(DeltaSeconds * GameMinutesPerSecond / 60.f);
+	}
+	UpdateWeather(DeltaSeconds, !bGame);
+	if (!bGame)
+	{
+		UpdateSky();
+	}
+	UpdateRain();
 }
 
 void ATokyoDayNight::SetHour(float NewHour)
@@ -145,15 +249,215 @@ void ATokyoDayNight::SetIndoor(bool bNewIndoor)
 			A->SetActorHiddenInGame(bIndoor);
 		}
 	}
+	UpdateRain();
+	PushParameters();
 }
 
-void ATokyoDayNight::UpdateSky()
+// ------------------------------------------------------------------ thoi tiet
+
+void ATokyoDayNight::SetWeather(ETokyoWeather NewWeather, bool bInstant)
 {
-	const int32 N = DayOfYear > 0 ? DayOfYear : FDateTime::Now().GetDayOfYear();
+	Weather = NewWeather;
+	if (bInstant)
+	{
+		UpdateWeather(0.f, true);
+	}
+}
+
+FString ATokyoDayNight::CycleWeather()
+{
+	const uint8 Next = (static_cast<uint8>(Weather) + 1) % 4;
+	SetWeather(static_cast<ETokyoWeather>(Next), false);
+	return WeatherName(Weather);
+}
+
+void ATokyoDayNight::UpdateWeather(float DeltaSeconds, bool bInstant)
+{
+	const FWeatherLook Target = LookFor(Weather);
+	// Chuyen dan trong ~6 giay (may keo den, mua nang hat dan).
+	const float K = bInstant ? 1.f : 1.f - FMath::Exp(-DeltaSeconds / 6.f);
+	FogMul = FMath::Lerp(FogMul, Target.FogMul, K);
+	SunMul = FMath::Lerp(SunMul, Target.SunMul, K);
+	Overcast = FMath::Lerp(Overcast, Target.Overcast, K);
+	RainNow = FMath::Lerp(RainNow, Target.Rain, K);
+	WindNow = FMath::Lerp(WindNow, BaseWind + Target.Wind, K);
+	if (RainNow < 0.002f)
+	{
+		RainNow = 0.f;
+	}
+
+	// Duong uot nhanh khi mua (~45 s), kho cham (~15 phut that).
+	if (!bInstant)
+	{
+		if (RainNow > 0.05f)
+		{
+			Wetness = FMath::Min(1.f, Wetness + DeltaSeconds * RainNow / 45.f);
+		}
+		else
+		{
+			Wetness = FMath::Max(0.f, Wetness - DeltaSeconds / 900.f);
+		}
+	}
+	else if (Target.Rain > 0.f)
+	{
+		Wetness = FMath::Max(Wetness, 0.85f);
+	}
+
+	Night = FMath::Max(NightSun, Overcast);
+
+	if (ADirectionalLight* S = Sun.Get())
+	{
+		if (ULightComponent* LC = S->GetLightComponent())
+		{
+			const float Lux = SunLux * SunMul;
+			if (!FMath::IsNearlyEqual(LC->Intensity, Lux, FMath::Max(1.f, Lux * 0.002f)))
+			{
+				LC->SetIntensity(Lux);
+			}
+		}
+	}
+	if (AExponentialHeightFog* F = Fog.Get())
+	{
+		if (UExponentialHeightFogComponent* FC = F->GetComponent())
+		{
+			if (BaseFogDensity >= 0.f)
+			{
+				const float Density = BaseFogDensity * FogMul;
+				if (!FMath::IsNearlyEqual(FC->FogDensity, Density, 1e-5f))
+				{
+					FC->SetFogDensity(Density);
+				}
+				const float Ext = BaseFogExtinction * (1.f + (FogMul - 1.f) * 0.6f);
+				if (!FMath::IsNearlyEqual(FC->VolumetricFogExtinctionScale, Ext, 1e-3f))
+				{
+					FC->SetVolumetricFogExtinctionScale(Ext);
+				}
+			}
+			// Suong ve dem hat anh den thanh pho (may thap phan chieu manh hon).
+			const FLinearColor Glow = LightPollution * (NightSun * (1.f + Overcast * 2.f));
+			if (!FC->FogInscatteringLuminance.Equals(Glow, 1e-4f))
+			{
+				FC->SetFogInscatteringColor(Glow);
+			}
+		}
+	}
+	MoonLight->SetIntensity(MoonLux * NightSun * FMath::Clamp(1.f - Overcast * 2.f, 0.f, 1.f));
+
+	// Phoi sang: dem toi hon de giu khong khi, bien hieu va man hinh noi bat.
+	if (APostProcessVolume* P = Post.Get())
+	{
+		const float Bias = FMath::Lerp(DayExposureBias, NightExposureBias, NightSun);
+		if (FMath::Abs(Bias - LastBias) > 0.01f)
+		{
+			P->Settings.bOverride_AutoExposureBias = true;
+			P->Settings.AutoExposureBias = Bias;
+			LastBias = Bias;
+		}
+	}
+	PushParameters();
+}
+
+void ATokyoDayNight::BuildRain()
+{
+	for (UStaticMeshComponent* C : RainLayers)
+	{
+		if (C)
+		{
+			C->DestroyComponent();
+		}
+	}
+	RainLayers.Reset();
+	UStaticMesh* Mesh = RainMesh.LoadSynchronous();
+	UMaterialInterface* Mat = RainMaterial.LoadSynchronous();
+	if (!Mesh || !Mat)
+	{
+		UE_LOG(LogTokyo, Warning, TEXT("Chua co RainCylinder/M_TokyoRain (chay make_props.py + tokyo_import.py): mua se khong hien."));
+		return;
+	}
+	const FBoxSphereBounds B = Mesh->GetBounds();
+	RainBoundsOrigin = B.Origin;
+	RainBoundsExtent = FVector(FMath::Max(B.BoxExtent.X, 1.f), FMath::Max(B.BoxExtent.Y, 1.f), FMath::Max(B.BoxExtent.Z, 1.f));
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const FRainLayerDef& D = RainDefs[i];
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this,
+			MakeUniqueObjectName(this, UStaticMeshComponent::StaticClass(), TEXT("RainLayer")), RF_Transient);
+		C->SetMobility(EComponentMobility::Movable);
+		C->SetupAttachment(Root);
+		C->SetUsingAbsoluteLocation(true);
+		C->SetUsingAbsoluteRotation(true);
+		C->SetUsingAbsoluteScale(true);
+		C->SetStaticMesh(Mesh);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCastShadow(false);
+		C->SetReceivesDecals(false);
+		C->SetCanEverAffectNavigation(false);
+		C->bAffectDistanceFieldLighting = false;
+		C->bAffectDynamicIndirectLighting = false;
+		C->SetTranslucentSortPriority(10 - i);
+		C->SetBoundsScale(4.f);
+		if (UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Mat, this))
+		{
+			MID->SetScalarParameterValue(TEXT("Density"), D.Density);
+			MID->SetScalarParameterValue(TEXT("Speed"), RainDropSpeed / (D.Height * 0.5f));
+			MID->SetScalarParameterValue(TEXT("Layer"), static_cast<float>(i));
+			MID->SetScalarParameterValue(TEXT("Bright"), D.Bright);
+			C->SetMaterial(0, MID);
+		}
+		const float Rxy = FMath::Max(RainBoundsExtent.X, RainBoundsExtent.Y);
+		C->SetWorldScale3D(FVector(D.Radius / Rxy, D.Radius / Rxy, D.Height / (2.f * RainBoundsExtent.Z)));
+		C->SetVisibility(false);
+		C->RegisterComponent();
+		RainLayers.Add(C);
+	}
+}
+
+void ATokyoDayNight::UpdateRain()
+{
+	if (RainLayers.Num() == 0)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	const bool bShow = RainNow > 0.01f && !bIndoor && PC && PC->PlayerCameraManager;
+	for (int32 i = 0; i < RainLayers.Num(); ++i)
+	{
+		UStaticMeshComponent* C = RainLayers[i];
+		if (!C)
+		{
+			continue;
+		}
+		if (C->IsVisible() != bShow)
+		{
+			C->SetVisibility(bShow);
+		}
+		if (!bShow)
+		{
+			continue;
+		}
+		const FRainLayerDef& D = RainDefs[i];
+		const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+		const float ScaleZ = D.Height / (2.f * RainBoundsExtent.Z);
+		const float Bottom = static_cast<float>(RainBoundsOrigin.Z - RainBoundsExtent.Z) * ScaleZ;
+		C->SetWorldLocation(Cam - FVector(0.f, 0.f, D.Height * 0.5f + Bottom));
+	}
+}
+
+// ------------------------------------------------------------------ mat troi
+
+int32 ATokyoDayNight::DayNumber() const
+{
+	return DayOfYear > 0 ? DayOfYear : FDateTime::Now().GetDayOfYear();
+}
+
+void ATokyoDayNight::SunAt(float InHour, double& OutAltRad, double& OutAzRad) const
+{
+	const int32 N = DayNumber();
 	const double Decl = FMath::DegreesToRadians(23.44 * FMath::Sin(FMath::DegreesToRadians(360.0 / 365.0 * (284.0 + N))));
 	const double B = FMath::DegreesToRadians(360.0 / 365.0 * (N - 81.0));
 	const double EoT = 9.87 * FMath::Sin(2.0 * B) - 7.53 * FMath::Cos(B) - 1.5 * FMath::Sin(B); // phut
-	const double SolarHour = Hour + (4.0 * (Longitude - 135.0) + EoT) / 60.0;
+	const double SolarHour = InHour + (4.0 * (Longitude - 135.0) + EoT) / 60.0;
 	const double HA = FMath::DegreesToRadians(15.0 * (SolarHour - 12.0));
 	const double Lat = FMath::DegreesToRadians(static_cast<double>(Latitude));
 
@@ -165,8 +469,52 @@ void ATokyoDayNight::UpdateSky()
 	{
 		Az = 2.0 * UE_DOUBLE_PI - Az;
 	}
+	OutAltRad = Alt;
+	OutAzRad = Az;
+}
+
+float ATokyoDayNight::SolveBlueHour() const
+{
+	// Buoi chieu do cao mat troi giam dan: chia doi tim gio mat troi o BlueHourSunElevation.
+	const double Target = FMath::DegreesToRadians(static_cast<double>(BlueHourSunElevation));
+	double Lo = 13.0;
+	double Hi = 23.5;
+	double Alt = 0.0;
+	double Az = 0.0;
+	SunAt(static_cast<float>(Lo), Alt, Az);
+	if (Alt < Target)
+	{
+		return Hour;
+	}
+	SunAt(static_cast<float>(Hi), Alt, Az);
+	if (Alt > Target)
+	{
+		return Hour;
+	}
+	for (int32 i = 0; i < 40; ++i)
+	{
+		const double Mid = 0.5 * (Lo + Hi);
+		SunAt(static_cast<float>(Mid), Alt, Az);
+		if (Alt > Target)
+		{
+			Lo = Mid;
+		}
+		else
+		{
+			Hi = Mid;
+		}
+	}
+	return static_cast<float>(0.5 * (Lo + Hi));
+}
+
+void ATokyoDayNight::UpdateSky()
+{
+	double Alt = 0.0;
+	double Az = 0.0;
+	SunAt(Hour, Alt, Az);
 	SunElevation = static_cast<float>(FMath::RadiansToDegrees(Alt));
-	Night = 1.f - FMath::SmoothStep(-6.f, 4.f, SunElevation);
+	NightSun = 1.f - FMath::SmoothStep(-6.f, 4.f, SunElevation);
+	Night = FMath::Max(NightSun, Overcast);
 
 	// Truc the gioi: X = Dong, Y = Nam, Z = len.
 	const FVector ToSun(FMath::Sin(Az) * FMath::Cos(Alt), -FMath::Cos(Az) * FMath::Cos(Alt), FMath::Sin(Alt));
@@ -187,11 +535,35 @@ void ATokyoDayNight::UpdateSky()
 	const double MoonAlt = FMath::DegreesToRadians(40.0);
 	const FVector ToMoon(FMath::Sin(MoonAz) * FMath::Cos(MoonAlt), -FMath::Cos(MoonAz) * FMath::Cos(MoonAlt), FMath::Sin(MoonAlt));
 	MoonLight->SetWorldRotation((-ToMoon).Rotation());
-	MoonLight->SetIntensity(0.35f * Night);
+	MoonLight->SetIntensity(MoonLux * NightSun * FMath::Clamp(1.f - Overcast * 2.f, 0.f, 1.f));
 
-	if (Collection && GetWorld() && GetWorld()->IsGameWorld())
+	PushParameters();
+}
+
+void ATokyoDayNight::PushParameters()
+{
+	if (!Collection)
 	{
-		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Night"), Night);
-		UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Hour"), Hour);
+		Collection = TimeCollection.LoadSynchronous();
+		if (!Collection)
+		{
+			return;
+		}
 	}
+	float SeasonNow = Season;
+	if (SeasonNow < 0.f)
+	{
+		// La vang/do dam nhat khoang 1/12 (ngay ~335), nhat dan ve mua he.
+		const float D = static_cast<float>(DayNumber());
+		float Dist = FMath::Abs(D - 335.f);
+		Dist = FMath::Min(Dist, 365.f - Dist);
+		SeasonNow = FMath::Exp(-FMath::Square(Dist / 30.f));
+	}
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Night"), Night);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Hour"), Hour);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Clock"), Clock);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Wetness"), Wetness);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Rain"), bIndoor ? 0.f : RainNow);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Season"), SeasonNow);
+	UKismetMaterialLibrary::SetScalarParameterValue(this, Collection, TEXT("Wind"), WindNow);
 }

@@ -13,6 +13,11 @@
 #include "InputAction.h"
 #include "InputModifiers.h"
 #include "Engine/LocalPlayer.h"
+#include "Components/SpotLightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "TokyoDayNight.h"
 
 UTokyoWheelFront::UTokyoWheelFront()
 {
@@ -65,6 +70,35 @@ ATokyoCar::ATokyoCar()
 	CabinCamera->bUsePawnControlRotation = false;
 	CabinCamera->SetFieldOfView(90.f);
 	CabinCamera->SetAutoActivate(false);
+
+	// Den pha LED (chi bat khi troi toi va co nguoi lai) va den hau/den phanh do.
+	HeadLeft = CreateDefaultSubobject<USpotLightComponent>(TEXT("HeadLeft"));
+	HeadRight = CreateDefaultSubobject<USpotLightComponent>(TEXT("HeadRight"));
+	for (USpotLightComponent* H : { HeadLeft.Get(), HeadRight.Get() })
+	{
+		H->SetupAttachment(GetMesh());
+		H->IntensityUnits = ELightUnits::Lumens;
+		H->Intensity = 0.f;
+		H->InnerConeAngle = 12.f;
+		H->OuterConeAngle = 32.f;
+		H->AttenuationRadius = 5000.f;
+		H->SourceRadius = 6.f;
+		H->LightColor = FColor(255, 247, 235);
+		H->VolumetricScatteringIntensity = 1.5f;
+		H->SetRelativeRotation(FRotator(-3.f, 0.f, 0.f));
+		H->SetVisibility(false);
+	}
+	TailLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TailLight"));
+	TailLight->SetupAttachment(GetMesh());
+	TailLight->IntensityUnits = ELightUnits::Lumens;
+	TailLight->Intensity = 0.f;
+	TailLight->AttenuationRadius = 600.f;
+	TailLight->SourceRadius = 20.f;
+	TailLight->LightColor = FColor(255, 10, 5);
+	TailLight->SetCastShadows(false);
+	TailLight->SetVisibility(false);
+
+	PaintMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoCarPaint.M_TokyoCarPaint")));
 
 	UChaosWheeledVehicleMovementComponent* Move = CastChecked<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 	Move->ChassisHeight = 144.f;
@@ -160,6 +194,8 @@ void ATokyoCar::ApplyCarSetup()
 		return;
 	}
 	AssignWheelBones();
+	ApplyPaint();
+	PlaceLamps();
 	CabinCamera->SetRelativeLocation(CabinOffset);
 	if (bChanged || !GetVehicleMovementComponent()->HasValidPhysicsState())
 	{
@@ -215,6 +251,111 @@ void ATokyoCar::AssignWheelBones()
 		*Rear[0].ToString(), *Rear[1].ToString());
 }
 
+void ATokyoCar::ApplyPaint()
+{
+	USkeletalMeshComponent* SkMesh = GetMesh();
+	UMaterialInterface* Base = PaintMaterial.LoadSynchronous();
+	if (!SkMesh || !Base)
+	{
+		return;
+	}
+	// Chi thay slot than xe; giu kinh, den, lop, mam, noi that cua mo hinh goc.
+	static const TCHAR* Want[] = { TEXT("body"), TEXT("paint"), TEXT("exterior"), TEXT("carpaint"), TEXT("shell") };
+	static const TCHAR* Skip[] = { TEXT("glass"), TEXT("window"), TEXT("light"), TEXT("lamp"), TEXT("tire"), TEXT("tyre"),
+		TEXT("wheel"), TEXT("rim"), TEXT("interior"), TEXT("chrome"), TEXT("brake"), TEXT("caliper"), TEXT("plate"),
+		TEXT("grill"), TEXT("mirror"), TEXT("seat"), TEXT("dash"), TEXT("rubber"), TEXT("emissive") };
+	const TArray<FName> Slots = SkMesh->GetMaterialSlotNames();
+	UMaterialInstanceDynamic* MID = nullptr;
+	FString Applied;
+	for (int32 i = 0; i < SkMesh->GetNumMaterials(); ++i)
+	{
+		const UMaterialInterface* Current = SkMesh->GetMaterial(i);
+		const FString Key = ((Slots.IsValidIndex(i) ? Slots[i].ToString() : FString()) + TEXT(" ") +
+			(Current ? Current->GetName() : FString())).ToLower();
+		bool bWant = false;
+		for (const TCHAR* W : Want)
+		{
+			bWant |= Key.Contains(W);
+		}
+		for (const TCHAR* S : Skip)
+		{
+			bWant &= !Key.Contains(S);
+		}
+		if (!bWant)
+		{
+			continue;
+		}
+		if (!MID)
+		{
+			MID = UMaterialInstanceDynamic::Create(Base, this);
+			MID->SetVectorParameterValue(TEXT("PaintColor"), PaintColor);
+			MID->SetScalarParameterValue(TEXT("Metallic"), PaintMetallic);
+			MID->SetScalarParameterValue(TEXT("PaintRough"), FMath::Lerp(0.45f, 0.3f, PaintMetallic));
+			MID->SetScalarParameterValue(TEXT("FlakeAmount"), PaintMetallic > 0.3f ? 0.7f : 0.15f);
+			MID->SetScalarParameterValue(TEXT("ClearCoat"), 1.f);
+			MID->SetScalarParameterValue(TEXT("CoatRough"), 0.025f);
+		}
+		SkMesh->SetMaterial(i, MID);
+		Applied += Key + TEXT("; ");
+	}
+	if (Applied.IsEmpty())
+	{
+		UE_LOG(LogTokyo, Log, TEXT("%s: khong tim thay slot than xe de son (giu vat lieu goc)"), *GetName());
+	}
+	else
+	{
+		UE_LOG(LogTokyo, Log, TEXT("%s: son clear coat cho %s"), *GetName(), *Applied);
+	}
+}
+
+void ATokyoCar::PlaceLamps()
+{
+	const USkeletalMeshComponent* SkMesh = GetMesh();
+	const USkeletalMesh* Asset = SkMesh ? SkMesh->GetSkeletalMeshAsset() : nullptr;
+	if (!Asset)
+	{
+		return;
+	}
+	const FBoxSphereBounds B = Asset->GetBounds();
+	const FVector Lo = B.Origin - B.BoxExtent;
+	const FVector Hi = B.Origin + B.BoxExtent;
+	const double Height = Hi.Z - Lo.Z;
+	const double HalfWidth = B.BoxExtent.Y;
+	HeadLeft->SetRelativeLocation(FVector(Hi.X - 12.0, -HalfWidth * 0.68, Lo.Z + Height * 0.45));
+	HeadRight->SetRelativeLocation(FVector(Hi.X - 12.0, HalfWidth * 0.68, Lo.Z + Height * 0.45));
+	TailLight->SetRelativeLocation(FVector(Lo.X + 8.0, 0.0, Lo.Z + Height * 0.55));
+}
+
+void ATokyoCar::UpdateLamps()
+{
+	const ATokyoDayNight* DN = ATokyoDayNight::Get(this);
+	const float Night = DN ? DN->GetNight() : 0.f;
+	const bool bDriven = IsPlayerControlled() && !(DN && DN->IsIndoor());
+	const float On = bDriven ? FMath::SmoothStep(0.2f, 0.5f, Night) : 0.f;
+	const bool bHeads = On > 0.01f;
+	for (USpotLightComponent* H : { HeadLeft.Get(), HeadRight.Get() })
+	{
+		if (H->IsVisible() != bHeads)
+		{
+			H->SetVisibility(bHeads);
+		}
+		if (bHeads)
+		{
+			H->SetIntensity(HeadlightLumens * On);
+		}
+	}
+	const float Tail = bDriven ? 60.f * On + 220.f * BrakeLamp : 0.f;
+	const bool bTail = Tail > 0.5f;
+	if (TailLight->IsVisible() != bTail)
+	{
+		TailLight->SetVisibility(bTail);
+	}
+	if (bTail)
+	{
+		TailLight->SetIntensity(Tail);
+	}
+}
+
 float ATokyoCar::GetSpeedKmh() const
 {
 	return FMath::Abs(GetVehicleMovementComponent()->GetForwardSpeed()) * 0.036f;
@@ -233,6 +374,7 @@ void ATokyoCar::Tick(float DeltaSeconds)
 		CabinLook = FMath::RInterpTo(CabinLook, FRotator::ZeroRotator, DeltaSeconds, 1.5f);
 		ChaseArm->SetRelativeRotation(FRotator(-12.f + CabinLook.Pitch, CabinLook.Yaw, 0.f));
 	}
+	UpdateLamps();
 }
 
 // ------------------------------------------------------------------ tuong tac
@@ -259,6 +401,7 @@ void ATokyoCar::DoUse(ATokyoPlayerController* PC, const FTokyoUse& Use)
 void ATokyoCar::UnPossessed()
 {
 	Super::UnPossessed();
+	BrakeLamp = 0.f;
 	if (UChaosVehicleMovementComponent* Move = GetVehicleMovementComponent())
 	{
 		Move->SetThrottleInput(0.f);
@@ -378,11 +521,13 @@ void ATokyoCar::OnThrottleEnd()
 
 void ATokyoCar::OnBrake(const FInputActionValue& Value)
 {
+	BrakeLamp = FMath::Clamp(Value.Get<float>(), 0.f, 1.f);
 	GetVehicleMovementComponent()->SetBrakeInput(Value.Get<float>());
 }
 
 void ATokyoCar::OnBrakeEnd()
 {
+	BrakeLamp = 0.f;
 	GetVehicleMovementComponent()->SetBrakeInput(0.f);
 }
 

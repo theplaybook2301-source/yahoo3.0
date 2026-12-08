@@ -21,7 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_WORLD = os.path.join(ROOT, "Unreal", "TokyoTrip", "Content", "MapData", "shibuya_world.json")
 DEFAULT_MAPDATA = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData")
-EXPECTED_MATERIALS = {"Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail", "Marking", "Bridge"}
+EXPECTED_MATERIALS = {"Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail", "Marking", "Bridge",
+                      "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole"}
 CTYPE = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -190,6 +191,16 @@ def check_world(world, rep):
         rep.err("world: 'spawn' phai co 4 so [x, y, z, yaw]")
     if len(world.get("car_spawn", [])) != 3:
         rep.err("world: 'car_spawn' phai co 3 so [x, y, yaw]")
+    for key, n, yaw_i in (("trees", 6, None), ("buses", 6, 3), ("screens", 7, 3)):
+        rows = world.get(key, [])
+        if not rows:
+            rep.warn(f"world: '{key}' rong")
+        for i, r in enumerate(rows):
+            if len(r) != n or not inside(r[0], r[1]) or (yaw_i is not None and not -180.01 <= r[yaw_i] <= 180.01):
+                rep.err(f"world: {key}[{i}] sai: {r}")
+                break
+    if world.get("screens") and len(world.get("screen_frames", [])) != 16:
+        rep.err("world: can 16 mau trung binh 'screen_frames' (chay make_textures.py roi build_tiles.py)")
     if "OpenStreetMap" not in world.get("attribution", ""):
         rep.err("world: thieu dong ghi cong OpenStreetMap")
 

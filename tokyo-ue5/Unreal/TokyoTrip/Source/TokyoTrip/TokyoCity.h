@@ -53,6 +53,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
 	TSoftClassPtr<UAnimInstance> CarAnimClass;
 
+	/** Son clear coat cho xe (M_TokyoCarPaint); moi xe mot mau xe pho bien o Tokyo. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
+	TSoftObjectPtr<UMaterialInterface> CarPaintMaterial;
+
 	/** So xe dau san o cac bai do xe that gan diem xuat phat (cong them 1 xe canh diem xuat phat). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Car")
 	int32 ParkedCars = 6;
