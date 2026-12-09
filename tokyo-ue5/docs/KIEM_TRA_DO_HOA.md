@@ -3,6 +3,9 @@
 Ngày kiểm tra: 09/12/2026. Giai đoạn này chỉ đọc mã và cấu hình, **chưa sửa file nào của dự án**.
 File này là báo cáo, không phải mã.
 
+> Các vấn đề nêu ở đây đã được xử lý ở Giai đoạn 2–7. Xem [`NANG_CAP_DO_HOA_V1.md`](NANG_CAP_DO_HOA_V1.md):
+> sửa file nào, vì sao, việc cần làm trong Editor và phần nào chưa làm.
+
 Dữ liệu đầu vào:
 - **Ảnh 1:** level Shibuya trong Editor trên máy mới (UE 5.8 tại `F:\UE\UE_5.8`), lúc chạng vạng, 46 actor.
   Trên khung nhìn có cảnh báo "Multiple directional lights are competing…".
