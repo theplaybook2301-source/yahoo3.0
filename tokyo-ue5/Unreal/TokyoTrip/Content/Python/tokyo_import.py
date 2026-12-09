@@ -54,6 +54,10 @@ asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
 eal = unreal.EditorAssetLibrary
 mel = unreal.MaterialEditingLibrary
 MP = unreal.MaterialProperty
+# Dau vao ClearCoat / ClearCoatRoughness (MP_CUSTOM_DATA0/1) bi danh dau Hidden trong engine nen UE 5.8 khong
+# dua ra Python. Khi do bo qua viec noi: engine dung gia tri mac dinh ClearCoat = 1, ClearCoatRoughness = 0.1.
+MP_COAT = getattr(MP, "MP_CUSTOM_DATA0", None)
+MP_COAT_ROUGH = getattr(MP, "MP_CUSTOM_DATA1", None)
 
 
 def log(msg):
@@ -434,7 +438,12 @@ class MatBuilder:
 
     def shade(self, desc, body, inputs, outputs):
         """body: HLSL gan cac bien trong 'outputs' = [(bien, MaterialProperty, so kenh), ...].
-        Mot node Custom nhieu dau ra (Additional Outputs); engine khong ho tro thi tach thanh nhieu node."""
+        Mot node Custom nhieu dau ra (Additional Outputs); engine khong ho tro thi tach thanh nhieu node.
+        Dau ra co MaterialProperty = None (engine khong cho Python noi) duoc bo qua."""
+        skipped = [v for v, prop, _ in outputs if prop is None]
+        if skipped:
+            log(f"{self.name}: dung gia tri mac dinh cua engine cho {', '.join(skipped)}")
+        outputs = [o for o in outputs if o[1] is not None]
         first_var, first_prop, first_size = outputs[0]
         rest = outputs[1:]
         if _EXTRA_OUTPUTS_OK[0] is not False:
@@ -1506,7 +1515,7 @@ def make_carpaint(mpc, tx):
            ("PaintRough", b.scalar("PaintRough", 0.38)), ("FlakeAmount", b.scalar("FlakeAmount", 0.6)),
            ("ClearCoat", b.scalar("ClearCoat", 1.0)), ("CoatRough", b.scalar("CoatRough", 0.03))]
     outs = [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1), ("oMetal", MP.MP_METALLIC, 1),
-            ("oNormal", MP.MP_NORMAL, 3), ("oCoat", MP.MP_CUSTOM_DATA0, 1), ("oCoatRough", MP.MP_CUSTOM_DATA1, 1)]
+            ("oNormal", MP.MP_NORMAL, 3), ("oCoat", MP_COAT, 1), ("oCoatRough", MP_COAT_ROUGH, 1)]
     b.shade("CarPaint", CARPAINT, ins, outs)
     # phap tuyen lop son duoi (vay kim loai) - can r.ClearCoatNormal=True (DefaultEngine.ini)
     try:
@@ -1534,7 +1543,7 @@ def make_bus_paint(mpc, tx):
     b = MatBuilder("M_TokyoBusPaint", mpc, tx)
     ins = [("UV1", b.uv(1)), ("Variant", b.instance_data(0)), ("Wetness", b.mpc_param("Wetness"))]
     b.shade("BusPaint", BUSPAINT, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
-                                        ("oCoat", MP.MP_CUSTOM_DATA0, 1), ("oCoatRough", MP.MP_CUSTOM_DATA1, 1)])
+                                        ("oCoat", MP_COAT, 1), ("oCoatRough", MP_COAT_ROUGH, 1)])
     return b.finish(TREE_USAGE, shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT)
 
 
