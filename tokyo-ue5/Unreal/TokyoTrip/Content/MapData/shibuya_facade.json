@@ -1,0 +1,66 @@
+{
+ "version": 1,
+ "units": "cm; X = east, Y = south, Z = up; yaw 0 = east, 90 = south",
+ "row": [
+  "X",
+  "Y",
+  "Z",
+  "yaw",
+  "sx",
+  "sy",
+  "sz",
+  "kind"
+ ],
+ "rows_file": "shibuya_facade.bin",
+ "count": 157480,
+ "modules": [
+  [
+   "Facade_Win3_Dark",
+   35000
+  ],
+  [
+   "Facade_Win3_Silver",
+   35000
+  ],
+  [
+   "Facade_Win6_Dark",
+   45000
+  ],
+  [
+   "Facade_Win6_Silver",
+   45000
+  ],
+  [
+   "Facade_Win7",
+   45000
+  ],
+  [
+   "Facade_Bar_Dark",
+   80000
+  ],
+  [
+   "Facade_Bar_Silver",
+   80000
+  ],
+  [
+   "Facade_Bar_White",
+   80000
+  ],
+  [
+   "Facade_AC",
+   14000
+  ],
+  [
+   "Facade_Pipe",
+   16000
+  ],
+  [
+   "Facade_Vent",
+   9000
+  ],
+  [
+   "Facade_Awning",
+   30000
+  ]
+ ]
+}

@@ -5,14 +5,19 @@
   MapData/Props/Tree_Maple.glb    cay phong tan tron, cao ~7 m - do vao mua thu
   MapData/Props/Bus.glb           xe buyt thanh pho 10,5 m (son hu cau, khong thuong hieu)
   MapData/Props/RainCylinder.glb  ong tru ho (ban kinh 1 m, cao 1 m, mat huong vao trong) cho vet mua quanh camera
+  MapData/Facade/Facade_*.glb     mo-dun chi tiet mat tien (khung cua so, thanh nhom, cuc nong may lanh, ong nuoc,
+                                  chup thong gio, mai che vai) - ATokyoFacadeDetail dat theo shibuya_facade.json
 
 Slot vat lieu (tokyo_import.py gan theo ten):
   Bark   UV0 = met (vong quanh than, doc than)   UV1 = (do lac theo gio 0..1, 0)
   Leaves UV0 = o trong atlas T_Leaves_C          UV1 = (do lac theo gio, so ngau nhien tung chum la)
   CarPaint (UV1.x: 0 than trang, 1 soc mau), Glass, Tire, Trim, Light (UV1.x: 0 den pha, 1 den hau, 2 bang tuyen, 3 den trong xe)
   Rain   UV0 = (vong quanh 0..1, chieu cao 0..1)
+  Metal / Concrete (mo-dun mat tien, dung chung vat lieu voi o ban do): UV0 = met, UV1.x = mau (xem street_props)
+  Awning UV0 = met, mau vai chon theo PerInstanceRandom trong M_TokyoAwning
 
 Toa do giong build_tiles.py: glTF x = truoc (dong), y = len, z = phai (nam). Goc o chan cay / giua gam xe.
+Mo-dun mat tien: x = doc tuong, -y = ra ngoai tuong, z = len; goc nam tren mat tuong (khong co mat ap vao tuong).
 """
 import json
 import math
@@ -22,9 +27,12 @@ import struct
 
 import numpy as np
 
+import facade_details as fd
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Props")
+OUT_FACADE = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Facade")
 
 
 class Mesh:
@@ -441,6 +449,219 @@ def make_rain_cylinder(sides=48):
     return {"Rain": m}
 
 
+# ------------------------------------------------------------------------------------------
+# Mo-dun chi tiet mat tien (facade_details.py dat chung bang instancing)
+# ------------------------------------------------------------------------------------------
+
+# Mau trong M_TokyoMetal (UV1.x) va M_TokyoConcrete (UV1.x khi UseUV1) - giong street_props.py
+METAL_WHITE, METAL_LIGHT, METAL_DARK, METAL_GALV = 0, 1, 2, 3
+CONC_MID = 1
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def poly_face(m, pts, n, uvs, uv1):
+    """Mat phang loi (3 hoac 4 dinh), tu dao thu tu dinh de mat truoc quay theo phap tuyen n."""
+    if dot(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])), n) < 0.0:
+        pts, uvs = pts[::-1], uvs[::-1]
+    ids = [m.v(p, n, uv, uv1) for p, uv in zip(pts, uvs)]
+    for k in range(1, len(ids) - 1):
+        m.tri(ids[0], ids[k], ids[k + 1])
+
+
+def slab(m, x0, x1, y0, y1, z0, z1, uv1, skip=("back",)):
+    """Hop truc thang [x0,x1] x [y0,y1] x [z0,z1] (y am = ra ngoai tuong). UV0 = met tren tung mat.
+    skip: cac mat bo di ("back" = mat +y ap vao tuong, "front", "left", "right", "top", "bottom")."""
+    faces = (
+        ("left", (-1.0, 0.0, 0.0), [(x0, y0, z0), (x0, y1, z0), (x0, y1, z1), (x0, y0, z1)], (1, 2)),
+        ("right", (1.0, 0.0, 0.0), [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)], (1, 2)),
+        ("front", (0.0, -1.0, 0.0), [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], (0, 2)),
+        ("back", (0.0, 1.0, 0.0), [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)], (0, 2)),
+        ("bottom", (0.0, 0.0, -1.0), [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)], (0, 1)),
+        ("top", (0.0, 0.0, 1.0), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], (0, 1)),
+    )
+    for name, n, pts, (iu, iv) in faces:
+        if name not in skip:
+            poly_face(m, pts, n, [(p[iu], p[iv]) for p in pts], uv1)
+
+
+def strut(m, a, b, size, uv1):
+    """Thanh vuong canh size noi a -> b (gia do cheo)."""
+    d = unit(sub(b, a))
+    s, u = perp(d)
+    h = size / 2.0
+    corners = [add(mul(s, cs * h), mul(u, cu * h)) for cs, cu in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    length = math.sqrt(dot(sub(b, a), sub(b, a)))
+    for k in range(4):
+        c0, c1 = corners[k], corners[(k + 1) % 4]
+        n = unit(add(c0, c1))
+        poly_face(m, [add(a, c0), add(a, c1), add(b, c1), add(b, c0)], n,
+                  [(0.0, 0.0), (size, 0.0), (size, length), (0.0, length)], uv1)
+
+
+def tube_z(m, cx, cy, z0, z1, r, sides, uv1):
+    """Ong tron dung (khong nap) truc (cx, cy)."""
+    ring = []
+    for k in range(sides + 1):
+        a = 2 * math.pi * k / sides
+        n = (math.cos(a), math.sin(a), 0.0)
+        ring.append((m.v((cx + n[0] * r, cy + n[1] * r, z0), n, (a * r, z0), uv1),
+                     m.v((cx + n[0] * r, cy + n[1] * r, z1), n, (a * r, z1), uv1)))
+    for k in range(sides):
+        a0, a1 = ring[k]
+        b0, b1 = ring[k + 1]
+        m.tri(a0, b0, b1)
+        m.tri(a0, b1, a1)
+
+
+def disc_front(m, cx, y, cz, r, sides, uv1):
+    """Dia tron quay ra ngoai tuong (-y) tai do sau y."""
+    c = m.v((cx, y, cz), (0.0, -1.0, 0.0), (0.0, 0.0), uv1)
+    ring = [m.v((cx + math.cos(2 * math.pi * k / sides) * r, y, cz + math.sin(2 * math.pi * k / sides) * r),
+                (0.0, -1.0, 0.0), (math.cos(2 * math.pi * k / sides) * r, math.sin(2 * math.pi * k / sides) * r), uv1)
+            for k in range(sides + 1)]
+    for k in range(sides):
+        # nhin tu -y: x sang phai, z len -> (c, k, k+1) theo chieu nguoc kim dong ho khi goc tang
+        poly_ids = (c, ring[k], ring[k + 1])
+        p0, p1, p2 = (m.pos[i] for i in poly_ids)
+        nn = cross(sub(p1, p0), sub(p2, p0))
+        # m.pos da o truc glTF (x, z, -y): phap tuyen -y cua script = +z cua glTF
+        if nn[2] >= 0.0:
+            m.tri(*poly_ids)
+        else:
+            m.tri(c, ring[k + 1], ring[k])
+
+
+def window_trim(style, uv1):
+    """Vien quanh mot lo cua so dung kich thuoc luoi shader (goc = tam lo cua so tren mat tuong)."""
+    w, hh = fd.window_size(style)
+    band, depth, sill_x, sill_t = fd.WIN_TRIM[style]
+    W, H = w / 2.0, hh / 2.0
+    m = Mesh()
+    y0 = -depth
+    slab(m, -W - band, W + band, y0, 0.0, H, H + band, uv1)                                   # dau cua
+    slab(m, -W - band, -W, y0, 0.0, -H, H, uv1, skip=("back", "top", "bottom"))              # ma trai
+    slab(m, W, W + band, y0, 0.0, -H, H, uv1, skip=("back", "top", "bottom"))                # ma phai
+    if sill_x > 0.0:
+        # bau / mang nuoc nho ra them de nuoc mua roi xa tuong (vet ban duoi cua so cua shader nam ngay duoi)
+        slab(m, -W - band - 0.03, W + band + 0.03, y0 - sill_x, 0.0, -H - sill_t, -H, uv1)
+        if band > sill_t + 0.005:
+            slab(m, -W - band, W + band, y0, 0.0, -H - band, -H - sill_t, uv1, skip=("back", "top"))
+    else:
+        slab(m, -W - band, W + band, y0, 0.0, -H - band, -H, uv1)
+    if style == 3:
+        slab(m, -0.02, 0.02, -0.05, 0.0, -H, H, uv1, skip=("back", "top", "bottom"))          # nep giua
+    elif style == 6:
+        slab(m, -0.03, 0.03, -0.10, 0.0, -H, H, uv1, skip=("back", "top", "bottom"))
+        slab(m, -W, W, -0.08, 0.0, H - 0.95, H - 0.90, uv1, skip=("back",))                  # khung cua lat tren
+    return m
+
+
+def make_ac():
+    """Dan nong may lanh Nhat (800 x 600 x 290 mm) tren gia do ma kem, co ong bao ve duong ong len tuong."""
+    body, fan = Mesh(), Mesh()
+    w, d, h = fd.AC_SIZE
+    gap = 0.07
+    y0, y1 = -(gap + d), -gap
+    ivory = (METAL_WHITE, 0.0)
+    slab(body, -w / 2, w / 2, y0, y1, 0.0, h, ivory, skip=())
+    # khe gio ben phai (UV1.y = 1: M_TokyoMetal ve la sach ngang)
+    poly_face(body, [(w / 2 + 0.002, y0 + 0.03, 0.05), (w / 2 + 0.002, y1 - 0.03, 0.05),
+                     (w / 2 + 0.002, y1 - 0.03, h - 0.05), (w / 2 + 0.002, y0 + 0.03, h - 0.05)],
+              (1.0, 0.0, 0.0), [(0.0, 0.05), (d - 0.06, 0.05), (d - 0.06, h - 0.05), (0.0, h - 0.05)], (METAL_WHITE, 1.0))
+    # quat: dia toi sau luoi nan trang
+    cx, cz, r = -0.12, h * 0.5, 0.215
+    disc_front(fan, cx, y0 - 0.002, cz, r, 28, (0.0, 0.0))
+    for k in range(-2, 3):
+        zz = cz + k * 0.075
+        half = math.sqrt(max(r * r - (zz - cz) ** 2, 0.0))
+        slab(body, cx - half, cx + half, y0 - 0.012, y0 - 0.003, zz - 0.006, zz + 0.006, ivory, skip=("back",))
+    slab(body, cx - 0.006, cx + 0.006, y0 - 0.014, y0 - 0.003, cz - r, cz + r, ivory, skip=("back",))
+    # gia do: tay ngang duoi may, ban ap tuong, thanh cheo
+    galv = (METAL_GALV, 0.0)
+    for sx in (-0.28, 0.28):
+        slab(body, sx - 0.02, sx + 0.02, y0 - 0.04, 0.0, -0.04, 0.0, galv)
+        slab(body, sx - 0.025, sx + 0.025, -0.012, 0.0, -0.40, 0.0, galv)
+        strut(body, (sx, -0.015, -0.37), (sx, y0 + 0.02, -0.035), 0.025, galv)
+    # ong bao ve duong ong ga lanh: tu canh phai may sang tuong roi di len lo xuyen tuong
+    slab(body, w / 2, w / 2 + 0.13, -gap - 0.11, -gap + 0.07, 0.30, 0.38, ivory, skip=("left",))
+    slab(body, w / 2 + 0.05, w / 2 + 0.13, -0.08, 0.0, 0.38, 1.25, ivory, skip=("back", "bottom"))
+    return {"Metal": body, "Trim": fan}
+
+
+def make_pipe():
+    """Doan ong thoat nuoc mua 3 m (PVC xam, phi 70 mm) voi mot dai kep ma kem bat vao tuong."""
+    m = Mesh()
+    oy = -fd.PIPE_OFF
+    tube_z(m, 0.0, oy, 0.0, fd.PIPE_LEN, 0.035, 10, (METAL_LIGHT, 0.0))
+    galv = (METAL_GALV, 0.0)
+    zc = fd.PIPE_LEN * 0.5
+    tube_z(m, 0.0, oy, zc - 0.02, zc + 0.02, 0.043, 10, galv)
+    slab(m, -0.008, 0.008, oy + 0.04, 0.0, zc - 0.018, zc + 0.018, galv)
+    return {"Metal": m}
+
+
+def make_vent():
+    """Chup thong gio (hood) inox canh cua so: hop nho, mat truoc la sach (UV1.y = 1)."""
+    m = Mesh()
+    slab(m, -0.09, 0.09, -0.13, 0.0, -0.09, 0.09, (METAL_GALV, 0.0))
+    poly_face(m, [(-0.08, -0.132, -0.08), (0.08, -0.132, -0.08), (0.08, -0.132, 0.06), (-0.08, -0.132, 0.06)],
+              (0.0, -1.0, 0.0), [(0.0, -0.08), (0.16, -0.08), (0.16, 0.06), (0.0, 0.06)], (METAL_GALV, 1.0))
+    return {"Metal": m}
+
+
+def make_awning():
+    """Mai che vai cua hang: rong 1 m (keo theo x), nho ra 1 m, doc xuong AWNING_DROP, diem rem phia truoc,
+    hai canh ben. Hai mat (vai mong, nhin tu duoi phai thay mat duoi). Goc = mep tren ap tuong."""
+    m = Mesh()
+    D, V = fd.AWNING_DROP, fd.AWNING_VALANCE
+    s_len = math.hypot(1.0, D)
+    n_top = unit((0.0, -D, 1.0))
+    top = [(-0.5, 0.0, 0.0), (0.5, 0.0, 0.0), (0.5, -1.0, -D), (-0.5, -1.0, -D)]
+    uvs = [(-0.5, 0.0), (0.5, 0.0), (0.5, s_len), (-0.5, s_len)]
+    poly_face(m, top, n_top, uvs, (0.0, 0.0))
+    poly_face(m, [(p[0], p[1], p[2] - 0.004) for p in top], mul(n_top, -1.0), uvs, (0.0, 0.0))
+    val = [(-0.5, -1.0, -D), (0.5, -1.0, -D), (0.5, -1.0, -D - V), (-0.5, -1.0, -D - V)]
+    vuv = [(-0.5, s_len), (0.5, s_len), (0.5, s_len + V), (-0.5, s_len + V)]
+    poly_face(m, val, (0.0, -1.0, 0.0), vuv, (0.0, 0.0))
+    poly_face(m, [(p[0], p[1] + 0.004, p[2]) for p in val], (0.0, 1.0, 0.0), vuv, (0.0, 0.0))
+    for x, nx in ((-0.5, -1.0), (0.5, 1.0)):
+        tri = [(x, 0.0, 0.0), (x, -1.0, -D), (x, -1.0, -D - V)]
+        tuv = [(0.0, 0.0), (1.0, -D), (1.0, -D - V)]
+        poly_face(m, tri, (nx, 0.0, 0.0), tuv, (0.0, 0.0))
+        poly_face(m, [(x - nx * 0.004, p[1], p[2]) for p in tri], (-nx, 0.0, 0.0), tuv, (0.0, 0.0))
+    return {"Awning": m}
+
+
+def make_bar(color):
+    """Thanh hop don vi: x -0.5..0.5, ra ngoai 0..1, z 0..1 - keo theo ty le instance thanh nep, lam, dai, mai dua."""
+    m = Mesh()
+    slab(m, -0.5, 0.5, -1.0, 0.0, 0.0, 1.0, (color, 0.0))
+    return {"Metal": m}
+
+
+def make_facade_modules():
+    out = {
+        "Facade_Win3_Dark": {"Metal": window_trim(3, (METAL_DARK, 0.0))},
+        "Facade_Win3_Silver": {"Metal": window_trim(3, (METAL_GALV, 0.0))},
+        "Facade_Win6_Dark": {"Metal": window_trim(6, (METAL_DARK, 0.0))},
+        "Facade_Win6_Silver": {"Metal": window_trim(6, (METAL_GALV, 0.0))},
+        "Facade_Win7": {"Concrete": window_trim(7, (CONC_MID, 0.0))},
+        "Facade_Bar_Dark": make_bar(METAL_DARK),
+        "Facade_Bar_Silver": make_bar(METAL_GALV),
+        "Facade_Bar_White": make_bar(METAL_WHITE),
+        "Facade_AC": make_ac(),
+        "Facade_Pipe": make_pipe(),
+        "Facade_Vent": make_vent(),
+        "Facade_Awning": make_awning(),
+    }
+    names = [n for n, _ in fd.MODULES]
+    assert sorted(out) == sorted(names), "make_facade_modules phai khop facade_details.MODULES"
+    return {n: out[n] for n in names}
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     for name, fn in (("Tree_Keyaki", make_keyaki), ("Tree_Ginkgo", make_ginkgo), ("Tree_Maple", make_maple)):
@@ -448,6 +669,9 @@ def main():
         write_glb(os.path.join(OUT, name + ".glb"), name, {"Bark": t.bark, "Leaves": t.leaves})
     write_glb(os.path.join(OUT, "Bus.glb"), "Bus", make_bus())
     write_glb(os.path.join(OUT, "RainCylinder.glb"), "RainCylinder", make_rain_cylinder())
+    os.makedirs(OUT_FACADE, exist_ok=True)
+    for name, meshes in make_facade_modules().items():
+        write_glb(os.path.join(OUT_FACADE, name + ".glb"), name, meshes)
 
 
 if __name__ == "__main__":

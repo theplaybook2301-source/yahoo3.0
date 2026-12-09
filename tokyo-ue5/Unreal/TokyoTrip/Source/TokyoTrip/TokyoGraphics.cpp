@@ -1,5 +1,6 @@
 ﻿#include "TokyoGraphics.h"
 #include "TokyoTrip.h"
+#include "TokyoFacadeDetail.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/PostProcessVolume.h"
@@ -236,6 +237,14 @@ namespace TokyoGraphics
 			else
 			{
 				SetPPEnum(St, TEXT("LumenRayLightingMode"), { TEXT("Default") });
+			}
+		}
+		// Chi tiet mat tien (instancing): khoang cat va do bong cua chi tiet nho theo muc
+		if (World)
+		{
+			for (TActorIterator<ATokyoFacadeDetail> It(World); It; ++It)
+			{
+				It->ApplyQuality(Level);
 			}
 		}
 		UE_LOG(LogTokyo, Log, TEXT("Do hoa %s: ve %.0f%% do phan giai (%.0fx%.0f), TSR phong len."),

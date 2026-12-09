@@ -50,6 +50,9 @@ SLOTS = ("Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail"
          "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole")
 PROP_SLOTS = ("Bark", "Leaves", "CarPaint", "Glass", "Tire", "Trim", "Light", "Rain")
 PROPS = ("Tree_Keyaki", "Tree_Ginkgo", "Tree_Maple", "Bus", "RainCylinder")
+# Mo-dun chi tiet mat tien (Tools/make_props.py -> MapData/Facade/*.glb, danh sach trong shibuya_facade.json)
+FACADE_DIR = ROOT + "/Facade"
+FACADE_SLOTS = ("Metal", "Concrete", "Trim", "Awning")
 
 asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
 eal = unreal.EditorAssetLibrary
@@ -659,7 +662,9 @@ int si = (int)clamp(floor(UV1.x + 0.5), 0.0, 7.0);
 float shop = step(0.5, UV1.y);
 float roofZ = UV2.x;
 float baseZ = UV2.y;
-float seedV = Seed.r;
+// Mau dinh la so 8 bit, giong nhau o moi dinh cua toa; noi suy qua tam giac co the lech ~1e-7 ma ham bam H12 khuech
+// dai thanh nhieu lap lanh theo diem anh (TSR thanh nhap nhay): lam tron ve buoc 1/255 de moi diem anh cung mot so.
+float seedV = floor(Seed.r * 255.0 + 0.5) / 255.0;
 float r1 = frac(seedV * 7.31);
 float r2 = frac(seedV * 3.17);
 float r3 = frac(seedV * 13.7);
@@ -1196,7 +1201,8 @@ def make_concrete(name, mpc, tx, tint, grime, use_uv1=False, use_seed=False, sca
            ("GrimeAmount", b.scalar("GrimeAmount", grime)), ("UseUV1", b.scalar("UseUV1", 1.0 if use_uv1 else 0.0)),
            ("UseSeed", b.scalar("UseSeed", 1.0 if use_seed else 0.0))]
     b.shade("Concrete", CONCRETE, ins, STD_OUT)
-    return b.finish(("used_with_nanite",))
+    # M_TokyoConcrete con dung cho mo-dun mat tien dat bang Instanced Static Mesh
+    return b.finish(TREE_USAGE)
 
 
 # ---- Co cong vien ---------------------------------------------------------------------------
@@ -1380,7 +1386,8 @@ def make_metal(mpc, tx):
     ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("NzS", (b.tex("T_Noise", b.uv(0, 2.0)), "RGB")),
            ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 8.0)), "RGB")), ("Wetness", b.mpc_param("Wetness"))] + view_inputs(b)
     b.shade("Metal", METAL, ins, STD_OUT + [("oMetal", MP.MP_METALLIC, 1)])
-    return b.finish(("used_with_nanite",))
+    # cung dung cho mo-dun mat tien (Instanced Static Mesh)
+    return b.finish(TREE_USAGE)
 
 
 WIRE = r"""
@@ -1767,6 +1774,35 @@ def make_rain(mpc, tx):
                     shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
 
 
+# ---- Mai che vai cua hang (mo-dun Facade_Awning): vai bat phu nhua, mau theo tung instance ------
+AWNING = LIB + r"""
+float3 pal[6] = { float3(0.05, 0.16, 0.09), float3(0.24, 0.035, 0.045), float3(0.035, 0.055, 0.14),
+                  float3(0.55, 0.50, 0.40), float3(0.18, 0.10, 0.06), float3(0.42, 0.16, 0.04) };
+int k = (int)clamp(floor(InstRnd * 6.0), 0.0, 5.0);
+float3 albedo = pal[k] * (0.92 + 0.16 * NzS.r);
+// bac mau theo nang va bui: phan tren doc sang hon, mep duoi ban hon
+float dirt = saturate(Grime.r * 0.7 + Grime.g * 0.3) * 0.45;
+albedo *= lerp(1.0, 0.72, dirt);
+float rough = 0.74 + 0.12 * dirt;
+float3 n = float3((NzS.g - 0.5) * 0.08, (NzS.b - 0.5) * 0.08, 1.0);
+float spec = 0.45;
+tk.Wet(albedo, rough, n, spec, 0.25, Wetness, 0.0, float2(0.0, 0.0));
+float3 oBase = albedo;
+float oRough = rough;
+float3 oNormal = normalize(n);
+float oAO = 1.0;
+float oSpec = spec;
+"""
+
+
+def make_awning(mpc, tx):
+    b = MatBuilder("M_TokyoAwning", mpc, tx)
+    ins = [("InstRnd", b.instance_random()), ("NzS", (b.tex("T_Noise", b.uv(0, 0.7)), "RGB")),
+           ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 3.0)), "RGB")), ("Wetness", b.mpc_param("Wetness"))]
+    b.shade("Awning", AWNING, ins, STD_OUT)
+    return b.finish(TREE_USAGE)
+
+
 def make_materials(mpc, tx):
     m = {"Paint": make_paint(mpc, tx), "Facade": make_facade(mpc, tx), "Road": make_road(mpc, tx),
          "Marking": make_marking(mpc, tx)}
@@ -1785,6 +1821,7 @@ def make_materials(mpc, tx):
     m["Sign"] = make_sign(mpc, tx)
     m["Screen"] = make_screen(mpc, tx)
     m["Signal"] = make_signal(mpc, tx)
+    m["Awning"] = make_awning(mpc, tx)
     props = {"Bark": make_bark(mpc, tx), "Leaves": make_leaves(mpc, tx), "CarPaint": make_bus_paint(mpc, tx),
              "Rain": make_rain(mpc, tx)}
     props.update(make_vehicle_parts(mpc, tx))
@@ -1911,6 +1948,39 @@ def import_tiles(world, project_dir, mats, reimport):
                 setup_mesh(m, mats, SLOTS)
             tiles.append((t, meshes))
     return tiles
+
+
+def import_facade_modules(project_dir, content_dir, mats, reimport):
+    """Nhap cac mo-dun chi tiet mat tien theo danh sach "modules" trong shibuya_facade.json (dung thu tu)."""
+    head_path = os.path.join(content_dir, "MapData", "shibuya_facade.json")
+    if not os.path.exists(head_path):
+        warn("Chua co MapData/shibuya_facade.json: chay Tools/build_tiles.py ban moi de co chi tiet mat tien")
+        return [], []
+    with open(head_path, encoding="utf-8") as f:
+        names = [m[0] for m in json.load(f).get("modules", [])]
+    out = []
+    for name in names:
+        folder = f"{FACADE_DIR}/{name}"
+        meshes = [] if reimport else assets_in(folder, unreal.StaticMesh)
+        if not meshes:
+            glb = os.path.join(project_dir, "MapData", "Facade", name + ".glb")
+            if not os.path.exists(glb):
+                warn(f"Thieu {glb}. Chay Tools/make_props.py ban moi.")
+                out.append(None)
+                continue
+            import_glb(glb, folder)
+            meshes = assets_in(folder, unreal.StaticMesh)
+            if not meshes:
+                warn(f"Nhap {glb} khong tao ra Static Mesh nao")
+                out.append(None)
+                continue
+            cleanup_imported_materials(folder)
+        mesh = meshes[0]
+        # Nanite: hang tram nghin instance, bong VSM duoc cache; khong va cham (tuong nha da chan nguoi choi)
+        setup_mesh(mesh, mats, FACADE_SLOTS, nanite=True, collision=False)
+        out.append(mesh)
+    log(f"mo-dun mat tien: {sum(1 for m in out if m)}/{len(names)}")
+    return names, out
 
 
 def import_props(project_dir, prop_mats, reimport):
@@ -2084,7 +2154,7 @@ def setup_post(ppv):
     ppv.set_editor_property("settings", st)
 
 
-def build_level(world, tiles, xf, props, mats):
+def build_level(world, tiles, xf, props, mats, facade=None):
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     if eal.does_asset_exist(LEVEL):
@@ -2208,6 +2278,31 @@ def build_level(world, tiles, xf, props, mats):
     except Exception:  # noqa: BLE001 - OnConstruction cung tu dung lai
         pass
 
+    # Chi tiet mat tien hinh hoc (khung cua so, lam nhom, cuc nong may lanh, ong nuoc, mai che...) bang instancing
+    facade_cls = unreal.load_class(None, "/Script/TokyoTrip.TokyoFacadeDetail")
+    names, fmeshes = facade or ([], [])
+    if facade_cls is None:
+        warn("Chua build module C++ ban moi (thieu TokyoFacadeDetail): bo qua chi tiet mat tien")
+    elif names:
+        fda = tag_actor(eas.spawn_actor_from_class(facade_cls, unreal.Vector(0, 0, 0)), "TokyoFacadeDetail", "Tokyo")
+        try_set(fda, "mesh_yaw", float(yaw))
+        try_set(fda, "mesh_mirror_y", float(mirror))
+        try_set(fda, "mesh_scale", float(scale))
+        try:
+            if not all(fmeshes):
+                raise ValueError("thieu mesh")
+            fda.set_editor_property("module_meshes", list(fmeshes))
+        except Exception:  # noqa: BLE001 - mang TSoftObjectPtr: thu bang duong dan
+            try:
+                fda.set_editor_property("module_meshes",
+                                        [unreal.SoftObjectPath(m.get_path_name() if m else "") for m in fmeshes])
+            except Exception as ex:  # noqa: BLE001
+                warn(f"khong gan duoc ModuleMeshes ({ex}); TokyoFacadeDetail se tim mesh theo ten trong {FACADE_DIR}")
+        try:
+            fda.rebuild()
+        except Exception:  # noqa: BLE001 - OnConstruction cung tu dung lai
+            pass
+
     city = tag_actor(eas.spawn_actor_from_class(city_cls, unreal.Vector(0, 0, 0)), "TokyoCity", "Tokyo")
     set_soft(city, "car_paint_material", mats["_CarPaint"], mats["_CarPaint"].get_path_name())
     car_mesh = find_asset("SkeletalMesh", ("SKM_SportsCar", "SK_SportsCar"), ("SportsCar", "OffroadCar"))
@@ -2256,9 +2351,12 @@ def main(argv):
         return
     tiles = import_tiles(world, project_dir, mats, reimport)
     props = import_props(project_dir, prop_mats, reimport)
+    facade_mats = {"Metal": mats["Metal"], "Concrete": mats["Concrete"], "Trim": prop_mats["Trim"],
+                   "Awning": mats["Awning"]}
+    facade = import_facade_modules(project_dir, content_dir, facade_mats, reimport)
     xf = choose_transform(tiles)
     if "--no-level" not in argv:
-        build_level(world, tiles, xf, props, mats)
+        build_level(world, tiles, xf, props, mats, facade)
     eal.save_directory(ROOT, only_if_is_dirty=True, recursive=True)
     log("Xong. Bam Play de bat dau o tuong Hachiko luc ban ngay. Phim N: doi gio, R: thoi tiet, G: chat luong do hoa. "
         + world.get("attribution", ""))

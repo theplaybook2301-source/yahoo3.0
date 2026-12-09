@@ -30,6 +30,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, unary_union
 
+import facade_details
 import street_props as props
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +38,7 @@ ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_IN = os.path.join(ROOT, "Data", "shibuya_osm.json.gz")
 DEFAULT_TILES = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Tiles")
 DEFAULT_WORLD = os.path.join(ROOT, "Unreal", "TokyoTrip", "Content", "MapData", "shibuya_world.json")
+DEFAULT_FACADE = os.path.join(ROOT, "Unreal", "TokyoTrip", "Content", "MapData", "shibuya_facade.json")
 DEFAULT_ATLAS = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Textures", "atlas.json")
 
 TILE = 250.0          # canh o (m)
@@ -405,7 +407,7 @@ def relation_polygons(osm, rel):
 
 class Building:
     __slots__ = ("id", "poly", "tags", "height", "min_height", "floors", "seed", "style", "shop", "place",
-                 "sub", "is_part", "has_parts", "core")
+                 "sub", "is_part", "has_parts", "core", "parent")
 
     def __init__(self, bid, poly, tags, is_part=False):
         self.id = bid
@@ -413,6 +415,7 @@ class Building:
         self.tags = tags
         self.is_part = is_part
         self.has_parts = False
+        self.parent = None
         self.place = HOME
         self.sub = 0
         self.shop = 0
@@ -483,6 +486,8 @@ def collect_buildings(osm):
             rp = part.poly.representative_point()
             for i in tree.query(rp, predicate="within"):
                 b = blds[int(i)]
+                if part.parent is None:
+                    part.parent = b
                 b.has_parts = True
                 b.height = max(b.height, part.height)
                 b.floors = max(b.floors, part.floors)
@@ -959,6 +964,7 @@ def main():
     ap.add_argument("--input", default=DEFAULT_IN)
     ap.add_argument("--tiles", default=DEFAULT_TILES)
     ap.add_argument("--world", default=DEFAULT_WORLD)
+    ap.add_argument("--facade", default=DEFAULT_FACADE, help="chi tiet mat tien (ATokyoFacadeDetail doc)")
     ap.add_argument("--atlas", default=DEFAULT_ATLAS, help="atlas.json do make_textures.py tao")
     a = ap.parse_args()
     atlas = {}
@@ -987,7 +993,7 @@ def main():
     blds, parts = collect_buildings(osm)
     blds = [b for b in blds if world_box.contains(b.poly.representative_point())]
     parts = [p for p in parts if world_box.contains(p.poly.representative_point())]
-    for b in blds:
+    for b in blds + parts:
         c = b.poly.representative_point()
         b.core = abs(c.x) <= core and abs(c.y) <= core and b.tags.get("building") not in ("roof", "carport")
     assign_places(blds, osm)
@@ -1114,32 +1120,84 @@ def main():
                 add_wall(meshes_at(mid)["Curb"], p1, p0, 0.0, SIDEWALK_H, u0=0.0)
                 n_curb += 1
 
-    # vach ke: vach qua duong (zebra) va vach giua duong
+    # vach ke: vach qua duong (zebra) kieu Nhat (thanh 45 cm song song voi duong xe, cach nhau 45 cm),
+    # vach dung 45 cm truoc vach qua duong 2 m cho moi chieu xe (giao thong ben trai), va vach giua duong.
+    # UV1 cua thanh zebra = (lech khoi giua long duong (m), 2): M_TokyoMarking lam mon son theo vet banh xe.
     n_zebra = 0
+    n_stop = 0
+    crossing_segs = []
     for w in ped_ground:
         if w.cls != "crossing":
             continue
         pts = w.coords
         for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
             L = math.hypot(x1 - x0, y1 - y0)
-            if L < 1.5:
+            if L >= 1.5:
+                crossing_segs.append((x0, y0, x1, y1, L, w))
+    cross_lines = [LineString([(c[0], c[1]), (c[2], c[3])]) for c in crossing_segs]
+    cross_tree = STRtree(cross_lines) if cross_lines else None
+    for ci, (x0, y0, x1, y1, L, w) in enumerate(crossing_segs):
+        ux, uy = (x1 - x0) / L, (y1 - y0) / L
+        half_len = w.width / 2.0
+        hw = 0.225
+        ks = []
+        k = 0.6
+        while k < L - 0.4:
+            if car_area.contains(Point(x0 + ux * k, y0 + uy * k)):
+                ks.append(k)
+            k += 0.9
+        if not ks:
+            continue
+        mid = 0.5 * (ks[0] + ks[-1])
+        for k in ks:
+            cx, cy = x0 + ux * k, y0 + uy * k
+            bar = Polygon([
+                (cx - ux * hw - uy * half_len, cy - uy * hw + ux * half_len),
+                (cx + ux * hw - uy * half_len, cy + uy * hw + ux * half_len),
+                (cx + ux * hw + uy * half_len, cy + uy * hw - ux * half_len),
+                (cx - ux * hw + uy * half_len, cy - uy * hw - ux * half_len),
+            ])
+            add_flat(meshes_at((cx, cy))["Marking"], orient(bar, 1.0), 0.012, uv1=(round(k - mid, 2), 2.0))
+            n_zebra += 1
+        # ---- vach dung: chi o duong du rong, duong xe gan nhat phai cat ngang vach qua duong
+        lo, hi = ks[0] - hw, ks[-1] + hw
+        if hi - lo < 5.0:
+            continue
+        tx, ty = -uy, ux                      # huong xe chay (vuong goc huong di bo)
+        mx, my = x0 + ux * mid, y0 + uy * mid
+        j = int(car_tree.nearest(Point(mx, my)))
+        cw, line = car_ground[j], car_lines[j]
+        sproj = line.project(Point(mx, my))
+        q1 = line.interpolate(max(0.0, sproj - 1.0))
+        q2 = line.interpolate(min(line.length, sproj + 1.0))
+        dx, dy = q2.x - q1.x, q2.y - q1.y
+        dl = math.hypot(dx, dy)
+        if dl < 1e-6 or abs(dx * tx + dy * ty) / dl < 0.6:
+            continue
+        along = dx * tx + dy * ty
+        if cw.oneway or cw.tags.get("oneway") == "-1":
+            plus = (along >= 0.0) != (cw.tags.get("oneway") == "-1")
+            # xe chay theo +t dung truoc vach o phia -t, va nguoc lai
+            spans = [(-1.0 if plus else 1.0, lo + 0.3, hi - 0.3)]
+        else:
+            # giao thong ben trai: xe chay +t o nua phia -u (k < giua), xe chay -t o nua phia +u
+            spans = [(-1.0, lo + 0.3, mid - 0.15), (1.0, mid + 0.15, hi - 0.3)]
+        off = half_len + 2.0
+        for side, a_, b_ in spans:
+            if b_ - a_ < 2.0:
                 continue
-            ux, uy = (x1 - x0) / L, (y1 - y0) / L
-            k = 0.6
-            while k < L - 0.4:
-                cx, cy = x0 + ux * k, y0 + uy * k
-                if car_area.contains(Point(cx, cy)):
-                    half_len = w.width / 2.0
-                    hw = 0.225
-                    bar = Polygon([
-                        (cx - ux * hw - uy * half_len, cy - uy * hw + ux * half_len),
-                        (cx + ux * hw - uy * half_len, cy + uy * hw + ux * half_len),
-                        (cx + ux * hw + uy * half_len, cy + uy * hw - ux * half_len),
-                        (cx - ux * hw + uy * half_len, cy - uy * hw - ux * half_len),
-                    ])
-                    add_flat(meshes_at((cx, cy))["Marking"], orient(bar, 1.0), 0.012)
-                    n_zebra += 1
-                k += 0.9
+            ox, oy = tx * side * off, ty * side * off
+            strip = LineString([(x0 + ux * a_ + ox, y0 + uy * a_ + oy),
+                                (x0 + ux * b_ + ox, y0 + uy * b_ + oy)]).buffer(0.225, cap_style="flat")
+            near = [int(i) for i in cross_tree.query(strip.buffer(1.0))]
+            if any(crossing_segs[i][5] is not w and cross_lines[i].distance(strip) < 1.0 for i in near):
+                continue
+            for pp in polys_of(strip.intersection(car_area)):
+                if pp.area > 0.3:
+                    c = pp.representative_point()
+                    add_flat(meshes_at((c.x, c.y))["Marking"], orient(pp, 1.0), 0.011)
+            n_stop += 1
+    print(f"Vach qua duong: {n_zebra} thanh, vach dung: {n_stop}")
     junction = defaultdict(int)
     for w in car_ground:
         for n in w.nodes:
@@ -1189,6 +1247,24 @@ def main():
     ctx.in_road = lambda x, y: car_area.contains(Point(x, y))
     ctx.faces_road = lambda x, y: road_area.distance(Point(x, y)) < 2.0
 
+    # ---- chi tiet mat tien hinh hoc (facade_details.py): nha ben canh che tuong thi khong dat.
+    # Chi tinh khoi thuc su duoc ve (vo ngoai cua nha co building:part khong ve).
+    solids = [o for o in blds if not o.has_parts] + parts
+    solid_tree = STRtree([o.poly for o in solids])
+
+    def neighbor_height(probe, b):
+        hmax = -1.0
+        for i in solid_tree.query(probe, predicate="intersects"):
+            o = solids[int(i)]
+            if o is not b and o.poly.intersection(probe).area > 0.05:
+                hmax = max(hmax, o.height)
+        return hmax
+
+    facade = facade_details.FacadeBuilder(
+        ue_xy, ue_yaw, hash01, neighbor_height,
+        near_road=lambda x, y: road_area.distance(Point(x, y)) < 3.0,
+        in_road=lambda x, y: car_area.contains(Point(x, y)))
+
     def draw_building(b):
         m = meshes_at((b.poly.representative_point().x, b.poly.representative_point().y))
         color = (int(hash01("c", b.id) * 255), int((b.style + 0.5) / 8.0 * 255), 255 if b.shop else 0, 255)
@@ -1206,13 +1282,27 @@ def main():
         if z0 > 0.05:
             add_flat(m["Roof"], poly, z0, color, up=False)
         props.balconies(ctx, m, b, poly)
+        if b.core:
+            # cuc nong may lanh khong dat tren canh da co ban cong (street_props.balconies chon 1-2 canh dai nhat)
+            skip = set()
+            if b.style == 1 and b.floors >= 3 and b.min_height <= 0.5:
+                es = sorted(props.edges_ccw(poly), key=lambda e: -e[2])[:1 + (b.floors >= 8)]
+                skip = {(round(e[0][0], 2), round(e[0][1], 2)) for e in es if e[2] >= 6.0}
+            facade.building(b, poly, z0, z1, top, skip)
 
     for b in blds:
         if not b.has_parts:
             draw_building(b)
+    # Phan nha (building:part) theo kieu mat tien cua toa me; phan cao (thap tren khoi de) cua nha ga /
+    # nha chung chung thanh tuong kinh. Truoc day moi phan nha deu la kieu 2 (vua trat) ke ca thap 150 m.
     for p in parts:
-        p.style, p.shop = 2, 0
+        par = p.parent
+        p.style = par.style if par is not None else 2
+        p.shop = par.shop if (par is not None and p.min_height < 0.5) else 0
+        if p.height >= 45.0 and p.style in (2, 6, 7):
+            p.style = 4
         draw_building(p)
+    print(f"Chi tiet mat tien: {facade.buildings} toa, {len(facade.rows)} mo-dun ({facade.summary()})")
 
     # ---- cua vao nha
     road_lines = [LineString(w.coords) for w in car_ground + ped_ground]
@@ -1232,6 +1322,8 @@ def main():
         doors.append([X, Y, round(z * 100.0, 1), ue_yaw(nx, ny), b.place, b.floors, b.seed % 2147483647, b.sub])
         door_spots.append((x, y, nx, ny, b))
     print(f"Cua: {len(doors)} (bo qua {skipped} nha bi cac nha khac bao kin)")
+    n_canopy = facade.entrances(door_spots, SIDEWALK_H)
+    print(f"Mai dua loi vao van phong / nha ga: {n_canopy}")
 
     # ---- khong gian trong (via he) de dat do vat
     free_area = world_box.difference(road_area).difference(bld_union)
@@ -1622,7 +1714,8 @@ def main():
             "buildings": len(blds), "buildings_core": sum(b.core for b in blds), "doors": len(doors),
             "places": dict(place_count), "triangles": total_tris, "tiles": len(tile_rows),
             "lamps": len(lamps), "vending": len(vending), "postboxes": len(postboxes), "parking": len(parking_spots),
-            "curb_segments": n_curb, "zebra_bars": n_zebra, "blade_signs": n_blade, "wall_signs": n_wsign,
+            "curb_segments": n_curb, "zebra_bars": n_zebra, "stop_lines": n_stop,
+            "facade_modules": len(facade.rows), "blade_signs": n_blade, "wall_signs": n_wsign,
             "roof_signs": n_rsign, "screens": len(screen_rows), "poles": n_poles, "wire_spans": n_spans,
             "signal_heads": n_heads, "guard_rails": n_rails, "tactile": n_tactile, "manholes": n_manhole,
             "trees": len(tree_rows), "buses": len(bus_rows),
@@ -1631,6 +1724,10 @@ def main():
     os.makedirs(os.path.dirname(a.world), exist_ok=True)
     with open(a.world, "w", encoding="utf-8") as f:
         json.dump(world, f, ensure_ascii=False, separators=(",", ":"))
+    os.makedirs(os.path.dirname(a.facade), exist_ok=True)
+    bin_name = facade.write(a.facade)
+    bin_path = os.path.join(os.path.dirname(a.facade), bin_name)
+    print(f"Da ghi {a.facade} + {bin_name}: {len(facade.rows)} mo-dun mat tien ({os.path.getsize(bin_path) / 1e6:.1f} MB)")
     print("Cua theo loai:", dict(place_count))
     print(f"Da ghi {a.world} ({time.time() - t_start:.1f} s)")
 
