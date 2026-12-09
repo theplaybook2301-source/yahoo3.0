@@ -2,6 +2,7 @@
 
 Tài liệu này nối tiếp `KIEM_TRA_DO_HOA.md` (Giai đoạn 1, kiểm tra hiện trạng). Ở đây ghi lại các thay đổi của
 Giai đoạn 2–7: từng file đã sửa, sửa gì, vì sao, hình ảnh tốt lên ở đâu, và việc nào cần bạn làm trong Editor.
+Giai đoạn sau (phố Center Gai dựng theo ảnh thật) ghi trong [`CENTER_GAI.md`](CENTER_GAI.md).
 
 ## 0. Nói thẳng trước: phần nào đã kiểm chứng, phần nào chưa
 

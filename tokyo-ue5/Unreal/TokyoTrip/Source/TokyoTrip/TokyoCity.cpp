@@ -213,13 +213,20 @@ bool ATokyoCity::LoadWorld()
 			S.Location = FVector(R[0], R[1], SidewalkCm);
 			S.Yaw = static_cast<float>(R[2]);
 			S.Variant = R.Num() > 3 ? static_cast<int32>(R[3]) : 0;
+			// Cot 5 (tuy chon) = do cao mat dat (cm), vd. ban dong dau tren mat pho Center Gai (bang mat duong)
+			if (R.Num() > 4)
+			{
+				S.Location.Z = R[4];
+			}
 			Out.Add(S);
 		}
 	};
 	ReadSpots(TEXT("lamps"), LampSpots);
 	for (const FTokyoSpot& S : LampSpots)
 	{
-		LampHeads.Add(S.Location + FRotator(0.f, S.Yaw, 0.f).Vector() * 110.f + FVector(0.f, 0.f, 570.f));
+		// Kieu 1 = cot den pho Center Gai (hinh hoc nam trong o ban do, 4 bong cau quanh dinh cot ~6.6 m)
+		LampHeads.Add(S.Variant == 1 ? S.Location + FVector(0.f, 0.f, 640.f)
+			: S.Location + FRotator(0.f, S.Yaw, 0.f).Vector() * 110.f + FVector(0.f, 0.f, 570.f));
 	}
 	ReadSpots(TEXT("vending"), Vending);
 	ReadSpots(TEXT("postboxes"), PostBoxes);
@@ -373,6 +380,11 @@ void ATokyoCity::BuildLamps()
 	Head->SetCastShadow(false);
 	for (const FTokyoSpot& S : LampSpots)
 	{
+		if (S.Variant == 1)
+		{
+			// cot den Center Gai da dung trong o ban do (Tools/center_gai.py): chi can den diem o UpdateLights
+			continue;
+		}
 		Place(Pole, S.Location, S.Yaw, FVector(0.f, 0.f, 300.f), FVector(14.f, 14.f, 600.f), INDEX_NONE);
 		Place(Arm, S.Location, S.Yaw, FVector(60.f, 0.f, 592.f), FVector(120.f, 8.f, 8.f), INDEX_NONE);
 		Place(Head, S.Location, S.Yaw, FVector(110.f, 0.f, 585.f), FVector(50.f, 24.f, 12.f), INDEX_NONE);
@@ -471,6 +483,7 @@ void ATokyoCity::BuildLandmarks()
 		else if (S.Variant == 2)
 		{
 			// Tuong dau da kieu Moyai (cach dieu).
+			// (Dau #3 Center Gai: cong vom dung theo anh that nam trong o ban do - Tools/center_gai.py.)
 			const FVector B = S.Location + FRotator(0.f, S.Yaw, 0.f).RotateVector(FVector(-250.f, 0.f, 0.f));
 			const float Y = S.Yaw;
 			AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 20.f), FVector(140.f, 150.f, 40.f), Stone);
@@ -479,19 +492,6 @@ void ATokyoCity::BuildLandmarks()
 			AddPart(CubeMesh, B, Y, FVector(52.f, -26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark);
 			AddPart(CubeMesh, B, Y, FVector(52.f, 26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark);
 			AddPart(CubeMesh, B, Y, FVector(52.f, 0.f, 105.f), FVector(6.f, 50.f, 10.f), Dark);
-		}
-		else if (S.Variant == 3)
-		{
-			// Cong vom dau pho mua sam, sang den neon ve dem.
-			const float Y = S.Yaw + 90.f;
-			UMaterialInterface* Neon = Paint(FLinearColor(0.9f, 0.85f, 0.8f), 0.3f, 0.f, FLinearColor(1.f, 0.35f, 0.6f) * 6.f, 1.f);
-			UMaterialInterface* Steel = Paint(FLinearColor(0.35f, 0.36f, 0.38f), 0.4f, 0.8f);
-			UStaticMeshComponent* L = AddPart(CylinderMesh, S.Location, Y, FVector(0.f, -520.f, 330.f), FVector(28.f, 28.f, 660.f), Steel);
-			UStaticMeshComponent* R = AddPart(CylinderMesh, S.Location, Y, FVector(0.f, 520.f, 330.f), FVector(28.f, 28.f, 660.f), Steel);
-			UStaticMeshComponent* Top = AddPart(CubeMesh, S.Location, Y, FVector(0.f, 0.f, 680.f), FVector(50.f, 1100.f, 90.f), Neon);
-			L->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			R->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Top->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		}
 	}
 }

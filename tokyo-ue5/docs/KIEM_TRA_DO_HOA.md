@@ -5,6 +5,7 @@ File này là báo cáo, không phải mã.
 
 > Các vấn đề nêu ở đây đã được xử lý ở Giai đoạn 2–7. Xem [`NANG_CAP_DO_HOA_V1.md`](NANG_CAP_DO_HOA_V1.md):
 > sửa file nào, vì sao, việc cần làm trong Editor và phần nào chưa làm.
+> Giai đoạn tiếp theo dựng lại phố Center Gai theo ảnh chụp thật: xem [`CENTER_GAI.md`](CENTER_GAI.md).
 
 Dữ liệu đầu vào:
 - **Ảnh 1:** level Shibuya trong Editor trên máy mới (UE 5.8 tại `F:\UE\UE_5.8`), lúc chạng vạng, 46 actor.

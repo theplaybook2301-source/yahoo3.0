@@ -30,6 +30,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, nearest_points, unary_union
 
+import center_gai
 import facade_details
 import street_props as props
 
@@ -69,6 +70,11 @@ MATERIALS = {
     "Signal":   (0.10, 0.60, 0.30, 1.0),   # UV1 = (loai den, pha)
     "Tactile":  (0.80, 0.60, 0.05, 1.0),
     "Manhole":  (0.15, 0.15, 0.15, 1.0),
+    # pho Center Gai (center_gai.py): UV0 chay doc pho (met); CGSign: UV0 = atlas T_CGSigns,
+    # UV1 = (o atlas hoac che do sang: -1 chi sang ve dem, -2 khong sang; so ngau nhien)
+    "CGBrick":  (0.45, 0.28, 0.22, 1.0),
+    "CGPaver":  (0.66, 0.64, 0.61, 1.0),
+    "CGSign":   (0.90, 0.90, 0.88, 1.0),
 }
 
 # Loai noi that - thu tu khop voi ETokyoPlace trong TokyoData.h
@@ -251,8 +257,9 @@ def tri_ccw(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 
 
-def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4, uv1=None, uv1_fn=None):
-    """Mat phang nam ngang (co the co lo) o do cao z. uv1_fn(x, y) -> UV1 rieng tung dinh."""
+def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4, uv1=None, uv1_fn=None, uv_fn=None):
+    """Mat phang nam ngang (co the co lo) o do cao z. uv1_fn(x, y) -> UV1 rieng tung dinh;
+    uv_fn(x, y) -> UV0 rieng (mac dinh UV0 = toa do met (x, y))."""
     if poly.is_empty or poly.area < min_area:
         return
     try:
@@ -266,7 +273,8 @@ def add_flat(mesh, poly, z, color=WHITE, up=True, min_area=1e-4, uv1=None, uv1_f
         key = (round(p[0], 4), round(p[1], 4))
         v = index.get(key)
         if v is None:
-            v = mesh.vert(G(p[0], p[1], z), n, (p[0], p[1]), color, uv1_fn(p[0], p[1]) if uv1_fn else uv1)
+            v = mesh.vert(G(p[0], p[1], z), n, uv_fn(p[0], p[1]) if uv_fn else (p[0], p[1]), color,
+                          uv1_fn(p[0], p[1]) if uv1_fn else uv1)
             index[key] = v
         return v
 
@@ -1024,6 +1032,16 @@ def main():
     ped_streets = [w for w in ped_ground if w.cls == "pedestrian"]
     ped_area = unary_union([buf(w) for w in ped_streets]).intersection(world_box) if ped_streets else Polygon()
     road_area = unary_union([car_area, ped_area])
+    # road_geo: hinh hoc dung de VE via he / bo via / loi di bo (giu nguyen nhu truoc khi co Center Gai, de cac o
+    # khong cham pho giong het tung byte); road_area (da gop mat pho Center Gai) chi dung cho cac phep hoi vi tri.
+    road_geo = road_area
+    # pho Center Gai: mat lat bang phang tu tuong sang tuong (khong via he, khong bo via), tinh nhu long duong
+    scramble_xy0 = next((osm.nodes[nid] for nid, tags in osm.node_tags.items()
+                         if tags.get("name") == "渋谷駅前" and tags.get("highway") == "crossing"), None) \
+        or proj(35.659482, 139.700560)
+    cg = center_gai.CenterGai(osm, car_ground, blds, scramble_xy0, atlas.get("cg_signs"), hash01)
+    if cg.ok:
+        road_area = unary_union([road_area, cg.area])
     shapely.prepare(car_area)
     shapely.prepare(road_area)
     print(f"Duong: {len(car_ground)} duong xe, {len(ped_ground)} loi di bo, {len(rail_ground)} duong ray, {len(elevated)} cau can/doc")
@@ -1065,14 +1083,14 @@ def main():
         tags = rel.get("tags", {})
         if tags.get("leisure") in ("park", "garden") or tags.get("landuse") in ("grass", "forest") or tags.get("natural") == "wood":
             park_polys.extend(relation_polygons(osm, rel))
-    park_area = unary_union(park_polys).intersection(world_box).difference(road_area).difference(bld_union) \
+    park_area = unary_union(park_polys).intersection(world_box).difference(road_geo).difference(bld_union) \
         if park_polys else Polygon()
 
     foot_overlay = [w for w in ped_ground if w.cls in ("footway", "path", "steps", "cycleway", "bridleway", "track")
                     and w.tags.get("footway") != "sidewalk"]
-    foot_area = unary_union([buf(w) for w in foot_overlay]).difference(road_area).difference(bld_union) \
+    foot_area = unary_union([buf(w) for w in foot_overlay]).difference(road_geo).difference(bld_union) \
         if foot_overlay else Polygon()
-    rail_area = unary_union([buf(w) for w in rail_ground]).difference(road_area) if rail_ground else Polygon()
+    rail_area = unary_union([buf(w) for w in rail_ground]).difference(road_geo) if rail_ground else Polygon()
 
     car_lines = [LineString(w.coords) for w in car_ground]
     car_tree = STRtree(car_lines)
@@ -1093,22 +1111,30 @@ def main():
 
     for (ix, iy), m in tiles.items():
         tb = box(ix * TILE, iy * TILE, (ix + 1) * TILE, (iy + 1) * TILE)
-        for p in polys_of(car_area.intersection(tb)):
+        has_cg = cg.ok and cg.area.intersects(tb)
+
+        def cut(g):
+            # chi cat mat pho Center Gai o cac o cham pho
+            return g.difference(cg.area) if has_cg else g
+
+        if has_cg:
+            cg.ground(m, tb, add_flat)
+        for p in polys_of(cut(car_area.intersection(tb))):
             add_flat(m["Road"], p, 0.0, uv1_fn=road_uv1)
-        for p in polys_of(ped_area.difference(car_area).intersection(tb)):
+        for p in polys_of(cut(ped_area.difference(car_area).intersection(tb))):
             add_flat(m["Footway"], p, 0.0)
-        for p in polys_of(tb.difference(road_area)):
+        for p in polys_of(cut(tb.difference(road_geo))):
             add_flat(m["Sidewalk"], p, SIDEWALK_H)
-        for p in polys_of(park_area.intersection(tb)):
+        for p in polys_of(cut(park_area.intersection(tb))):
             add_flat(m["Park"], p, SIDEWALK_H + 0.012)
-        for p in polys_of(foot_area.intersection(tb)):
+        for p in polys_of(cut(foot_area.intersection(tb))):
             add_flat(m["Footway"], p, SIDEWALK_H + 0.006)
-        for p in polys_of(rail_area.intersection(tb)):
+        for p in polys_of(cut(rail_area.intersection(tb))):
             add_flat(m["Rail"], p, SIDEWALK_H + 0.02)
 
     # bo via (mat dung quay ve phia long duong)
     n_curb = 0
-    for p in polys_of(road_area):
+    for p in polys_of(road_geo):
         p = orient(p, 1.0)
         for ring in [p.exterior] + list(p.interiors):
             c = list(ring.coords)
@@ -1117,8 +1143,15 @@ def main():
                         (abs(p0[1]) > extent - 0.01 and abs(p1[1]) > extent - 0.01):
                     continue
                 mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+                if cg.covers(*mid):
+                    continue     # mep loi di bo / duong cu nam trong mat pho Center Gai (bang phang)
                 add_wall(meshes_at(mid)["Curb"], p1, p0, 0.0, SIDEWALK_H, u0=0.0)
                 n_curb += 1
+    # bo via quanh mat pho Center Gai: chi o cho mat pho gap via he (khong o chan tuong, khong o cho gap long duong)
+    for p0, p1 in cg.curb_edges(road_geo):
+        mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+        add_wall(meshes_at(mid)["Curb"], p1, p0, 0.0, SIDEWALK_H, u0=0.0)
+        n_curb += 1
 
     # vach ke: vach qua duong (zebra) kieu Nhat (thanh 45 cm song song voi duong xe, cach nhau 45 cm),
     # vach dung 45 cm truoc vach qua duong 2 m cho moi chieu xe (giao thong ben trai), va vach giua duong.
@@ -1397,7 +1430,13 @@ def main():
                 lamp_grid[(int(lx // 20), int(ly // 20))].append((lx, ly))
                 lamp_pts.append((lx, ly))
             k += LAMP_STEP
-    print(f"Den duong: {len(lamps)}")
+    if cg.ok:
+        # cot den rieng cua Center Gai (kieu 1: hinh hoc nam trong o ban do, C++ chi bat den diem)
+        lamps.extend(cg.lamp_rows(ue_xy, ue_yaw))
+        for (lx, ly, _, _, _) in cg.lamps:
+            lamp_grid[(int(lx // 20), int(ly // 20))].append((lx, ly))
+            lamp_pts.append((lx, ly))
+    print(f"Den duong: {len(lamps)} (Center Gai {len(cg.lamps)})")
 
     # ---- may ban nuoc, hom thu
     vending, postboxes = [], []
@@ -1472,7 +1511,8 @@ def main():
 
     def pole_ok(x, y):
         pt = Point(x, y)
-        return not car_area.contains(pt) and not bld_union.intersects(pt.buffer(0.25)) and not near_lamp(x, y, 1.0)
+        return not car_area.contains(pt) and not bld_union.intersects(pt.buffer(0.25)) and not near_lamp(x, y, 1.0) \
+            and not cg.contains(x, y)
 
     ctx.pole_ok = pole_ok
 
@@ -1495,8 +1535,10 @@ def main():
                 for ox in (-1, 0, 1):
                     for oy in (-1, 0, 1):
                         junction_pts[(int(jx // 30) + ox, int(jy // 30) + oy)].append((jx, jy))
-    n_blade, n_wsign, n_rsign = props.shop_signs(ctx, door_spots, None)
+    # nha mat pho Center Gai da co bien hieu rieng day dac (center_gai.py)
+    n_blade, n_wsign, n_rsign = props.shop_signs(ctx, [d for d in door_spots if d[4].id not in cg.front_ids], None)
     screen_rows = props.screens(ctx, [b for b in blds if b.core])
+    cg_stats = cg.dress(ctx, screen_rows)
     n_poles, n_spans = props.utility_poles(ctx, car_ground)
     n_heads = props.traffic_signals(ctx, osm, car_ground)
     n_rails = props.guard_rails(ctx, car_ground, crossing_tree, crossing_lines, junction_pts)
@@ -1622,6 +1664,10 @@ def main():
             yaw = ue_yaw(fx, fy)
         stamps.append([*ue_xy(x, y), yaw, sid])
     stamps.sort(key=lambda s: s[3])
+    for st in stamps:
+        # ban dong dau dat tren mat pho Center Gai (bang mat duong) thay vi do cao via he: cot 5 = Z (cm)
+        if cg.contains(st[0] / 100.0, -st[1] / 100.0):
+            st.append(0.0)
     print("Diem dong dau:", ", ".join(f"#{s[3]} ({s[0] / 100:.0f}, {-s[1] / 100:.0f}) m" for s in stamps))
 
     if spawn is None:
@@ -1718,7 +1764,7 @@ def main():
             "facade_modules": len(facade.rows), "blade_signs": n_blade, "wall_signs": n_wsign,
             "roof_signs": n_rsign, "screens": len(screen_rows), "poles": n_poles, "wire_spans": n_spans,
             "signal_heads": n_heads, "guard_rails": n_rails, "tactile": n_tactile, "manholes": n_manhole,
-            "trees": len(tree_rows), "buses": len(bus_rows),
+            "trees": len(tree_rows), "buses": len(bus_rows), **cg_stats,
         },
     }
     os.makedirs(os.path.dirname(a.world), exist_ok=True)

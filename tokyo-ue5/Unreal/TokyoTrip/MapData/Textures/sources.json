@@ -142,8 +142,50 @@
     "rough_scan": 0.683,
     "height": 0.498
    }
+  },
+  "Herring": {
+   "asset": "herringbone_pavement",
+   "title": "Herringbone Pavement",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/herringbone_pavement",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 2.0,
+   "base_m": 1.0,
+   "res": "2k",
+   "rotated_90": false,
+   "stats": {
+    "albedo": 0.15,
+    "ao": 0.846,
+    "rough": 0.821,
+    "rough_scan": 0.843,
+    "height": 0.622
+   }
+  },
+  "BrickPave": {
+   "asset": "pavement_04",
+   "title": "Pavement 04",
+   "source": "Poly Haven",
+   "page": "https://polyhaven.com/a/pavement_04",
+   "authors": [
+    "Jan Burghardt"
+   ],
+   "license": "CC0 1.0 (public domain)",
+   "size_m": 3.1,
+   "base_m": 1.0,
+   "res": "2k",
+   "rotated_90": false,
+   "stats": {
+    "albedo": 0.289,
+    "ao": 0.749,
+    "rough": 0.807,
+    "rough_scan": 0.834,
+    "height": 0.7
+   }
   }
  },
  "note": "Bo texture quet tu anh that (Poly Haven, CC0). tokyo_import.py nhan UV voi base_m / size_m de texture dung kich thuoc that. Bo nao khong co o day la ban sinh bang code (make_textures.py).",
- "updated": "2026-12-08"
+ "updated": "2026-12-09"
 }

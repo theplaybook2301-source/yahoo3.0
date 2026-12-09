@@ -77,6 +77,12 @@ SETS = {
                   height=(0.60, 0.23), base_m=2.0),
     "Bark": dict(asset="japanese_zelkova_bark", kind="color", luma=0.173, sat=0.90, flatten=0.50, rough=0.90,
                  height=(0.50, 0.19), base_m=1.0),
+    # Pho Center Gai (center_gai.py): giua pho lat gach nung xep xuong ca 45 do (do nau xen xam),
+    # hai ben lat gach chu nhat xam be xep so le doc pho (doi chieu anh chup that, xem docs/CENTER_GAI.md).
+    "Herring": dict(asset="herringbone_pavement", kind="color", luma=0.150, sat=0.55, flatten=0.75, rough=0.80,
+                    height=(0.62, 0.22), base_m=1.0),
+    "BrickPave": dict(asset="pavement_04", kind="color", luma=0.290, sat=0.20, flatten=0.75, rough=0.78,
+                      height=(0.70, 0.25), base_m=1.0),
 }
 
 # ban do Poly Haven: khoa trong /files -> ten ngan trong ten file

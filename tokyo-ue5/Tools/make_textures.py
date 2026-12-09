@@ -905,6 +905,200 @@ def make_screens(g, font_path):
 
 
 # ------------------------------------------------------------------------------------------
+# Atlas rieng cua pho Center Gai (center_gai.py), doi chieu anh chup that:
+#  - bien ten pho tren cot den: nen trang, chu den "渋谷センター街", sang tu ben trong ve dem
+#  - chu doc tren hai canh cong vom dau pho: nen trang, chu den
+#  - bien doc cao nhieu tang (danh ba toa nha): moi doan mot cua hang + tang (B1F, 2F, 5·6F, 受付2F)
+#  - bien ngang tren cua hang, bang ron tron tren cot den, tranh quang cao lon tren tuong (hu cau)
+# Ten pho la dia danh, khong phai thuong hieu; ten cua hang la tu chung chung (khong ten hieu that).
+# ------------------------------------------------------------------------------------------
+
+CG_STREET = "渋谷センター街"
+CG_SHOPS = ["カラオケ", "居酒屋", "焼肉", "寿司", "ラーメン", "お好み焼", "もんじゃ", "麻雀", "漫画喫茶", "ダーツ", "古着",
+            "靴", "ドラッグ", "カフェ", "牛タン", "焼鳥", "餃子", "天ぷら", "中華", "定食", "酒場", "占い", "ネイル",
+            "美容室", "眼鏡", "金券", "ゲーム", "歯科", "英会話", "携帯", "雑貨", "化粧品", "クレープ", "たこ焼", "もつ鍋",
+            "立ち飲み", "串カツ", "スイーツ", "パスタ", "うどん", "そば", "整体", "脱毛", "鍼灸", "両替", "質"]
+CG_FLOORS = ["B1F", "2F", "3F", "4F", "5F", "6F", "7F", "2·3F", "5·6F", "受付2F", "受付3F", "1F/2F", "8F", "B2F"]
+CG_WIDE = ["カラオケ 全室禁煙", "居酒屋 飲み放題", "焼肉 食べ放題", "回転寿司", "ドラッグストア", "古着 買取",
+           "ゲームセンター", "ラーメン 深夜営業", "靴 SALE", "カフェ&バー", "漫画喫茶 24H", "牛丼 定食"]
+
+
+def make_cg_signs(g, font_path):
+    """Atlas 4096 x 4096 cho Center Gai. T_CGSigns_C = mat bien, T_CGSigns_E = muc phat sang (0..1).
+    Bo cuc:  y 0-1024: bien ten pho (1024x256) + 2 bien ngang + bang ron cong vom (1024x256) | o trang (256x256)
+             | 2 bang ron (512x512) | chu cong vom (256x1024) | 2 tranh quang cao (1024x1024)
+             y 1024-4096: 32 bien doc cao (256x1536), 2 hang x 16."""
+    W = 4096
+    img = Image.new("RGB", (W, W), (0, 0, 0))
+    emi = Image.new("L", (W, W), 0)
+    d, de = ImageDraw.Draw(img), ImageDraw.Draw(emi)
+    rng = g.rng
+    out = {"wide": [], "tall": [], "banners": [], "posters": []}
+
+    def rect(x0, y0, w, h):
+        return [x0 / W, y0 / W, w / W, h / W]
+
+    def text_or_glyphs(box, text, fill, efill, start, vertical=False):
+        f = fit_font(font_path, text, box[2] - box[0], box[3] - box[1], start) if font_path else None
+        if f:
+            draw_text_center(d, box, text, f, fill)
+            if efill is not None:
+                draw_text_center(de, box, text, f, efill)
+        else:
+            pseudo_glyphs(d, box, fill, rng, vertical, max(1, len(text)))
+
+    def vertical_text(x0, y0, x1, y1, text, fill, efill, pad=0.08):
+        # viet doc: dau keo dai "ー" dung thang dung nhu chu doc that
+        chars = ["｜" if ch == "ー" else ch for ch in text]
+        step = (y1 - y0) / max(1, len(chars))
+        for j, ch in enumerate(chars):
+            cb = (x0 + (x1 - x0) * pad, y0 + j * step + step * 0.04, x1 - (x1 - x0) * pad, y0 + (j + 1) * step - step * 0.04)
+            text_or_glyphs(cb, ch, fill, efill, int(step * 1.1), vertical=True)
+
+    # ---- bien ten pho (hai mat cua bien tren cot den dung chung o nay)
+    # nen ngoai goc bo tron = mau vo hop den xam (bien la hop den co vien tron, khong phai tam trong suot)
+    d.rectangle([0, 0, 1023, 255], fill=(88, 90, 94))
+    d.rounded_rectangle([0, 0, 1023, 255], radius=110, fill=(236, 236, 230))
+    de.rounded_rectangle([0, 0, 1023, 255], radius=110, fill=170)
+    d.rounded_rectangle([10, 10, 1013, 245], radius=100, outline=(70, 70, 72), width=8)
+    text_or_glyphs((90, 40, 934, 216), CG_STREET, (18, 18, 18), 0, 170)
+    out["plate"] = rect(0, 0, 1024, 256)
+
+    # ---- 2 bien ngang dai tren mat cua hang (chu khac nhau)
+    words = list(rng.choice(len(CG_WIDE), size=2, replace=False))
+    for k in range(2):
+        y0 = 256 + k * 256
+        bg, fg, border, kind = SIGN_STYLES[int(rng.integers(0, len(SIGN_STYLES)))]
+        d.rectangle([0, y0, 1023, y0 + 255], fill=bg)
+        de.rectangle([0, y0, 1023, y0 + 255], fill=150 if kind == "lightbox" else 6)
+        d.rectangle([12, y0 + 12, 1011, y0 + 243], outline=border, width=6)
+        text_or_glyphs((50, y0 + 36, 974, y0 + 220), CG_WIDE[int(words[k])], fg, 255, 160)
+        out["wide"].append({"rect": rect(0, y0, 1024, 256), "kind": kind})
+
+    # ---- bang ron treo giua hai canh cong vom (anh that: bang ron su kien vang / den).
+    # Chi dung ten dia danh (ten pho, ten goi khac "Basketball Street"), khong co thuong hieu.
+    y0 = 768
+    d.rectangle([0, y0, 1023, y0 + 255], fill=(18, 18, 20))
+    d.polygon([(0, y0), (600, y0), (520, y0 + 255), (0, y0 + 255)], fill=(250, 214, 40))
+    de.rectangle([0, y0, 1023, y0 + 255], fill=40)
+    text_or_glyphs((30, y0 + 22, 500, y0 + 92), "バスケットボールストリート", (20, 20, 22), None, 70)
+    text_or_glyphs((30, y0 + 100, 470, y0 + 236), "SHIBUYA", (20, 20, 22), None, 130)
+    text_or_glyphs((585, y0 + 30, 1000, y0 + 150), "Center-gai", (250, 110, 30), None, 120)
+    text_or_glyphs((600, y0 + 160, 990, y0 + 230), CG_STREET, (245, 245, 240), None, 64)
+    d.rectangle([6, y0 + 6, 1017, y0 + 249], outline=(250, 250, 250), width=4)
+    out["gate_banner"] = rect(0, y0, 1024, 256)
+
+    # ---- o trang (bong den cau tren cot den), sang toan phan
+    d.rectangle([1024, 0, 1279, 255], fill=(250, 248, 240))
+    de.rectangle([1024, 0, 1279, 255], fill=255)
+    out["white"] = rect(1024, 0, 256, 256)
+    # o xam toi khong sang (mat sau bien, nap)
+    d.rectangle([1024, 256, 1279, 511], fill=(62, 63, 66))
+    out["dark"] = rect(1024, 256, 256, 256)
+    # o mau tron khong phat sang (dai son tren cot den, vo hop...): 4 x 8 o 64 px o goc x 1024-1280, y 512-1024
+    swatches = {"green": (38, 132, 66), "white": (232, 232, 226), "black": (22, 22, 24), "red": (180, 32, 30),
+                "blue": (30, 78, 160), "yellow": (236, 196, 40), "grey": (118, 120, 124), "orange": (232, 118, 30)}
+    out["swatch"] = {}
+    for k, (name, col) in enumerate(swatches.items()):
+        x0, y0 = 1024 + (k % 4) * 64, 512 + (k // 4) * 64
+        d.rectangle([x0, y0, x0 + 63, y0 + 63], fill=col)
+        # lay giua o (tranh vien bi nhoe khi nen texture / mipmap)
+        out["swatch"][name] = rect(x0 + 24, y0 + 24, 16, 16)
+
+    # ---- 2 bang ron tron quanh cot den (cuon quanh than cot): nen sang, chu mau
+    banner_text = [("Welcome", "SHIBUYA"), ("Enjoy", "渋谷")]
+    for k, (t1, t2) in enumerate(banner_text):
+        x0, y0 = 1280, k * 512
+        d.rectangle([x0, y0, x0 + 511, y0 + 511], fill=(250, 248, 236) if k == 0 else (255, 236, 120))
+        de.rectangle([x0, y0, x0 + 511, y0 + 511], fill=60)
+        for s in range(6):
+            col = [(230, 60, 80), (60, 150, 230), (90, 190, 90), (250, 170, 30), (160, 90, 200), (30, 180, 190)][s]
+            cx = x0 + 40 + s * 85
+            d.ellipse([cx - 26, y0 + 20, cx + 26, y0 + 72], fill=col)
+            d.ellipse([cx - 26, y0 + 440, cx + 26, y0 + 492], fill=col)
+        text_or_glyphs((x0 + 30, y0 + 110, x0 + 482, y0 + 280), t1, (200, 40, 110), 120, 150)
+        text_or_glyphs((x0 + 60, y0 + 290, x0 + 452, y0 + 420), t2, (40, 90, 170), 120, 110)
+        out["banners"].append(rect(x0, y0, 512, 512))
+
+    # ---- chu doc tren canh cong vom: nen trang, chu den, ca canh sang ve dem
+    d.rectangle([1792, 0, 2047, 1023], fill=(238, 238, 234))
+    de.rectangle([1792, 0, 2047, 1023], fill=150)
+    vertical_text(1792, 40, 2047, 984, CG_STREET, (16, 16, 16), 0, pad=0.12)
+    out["gate"] = rect(1792, 0, 256, 1024)
+
+    # ---- 2 tranh quang cao lon tren tuong (hu cau, khong thuong hieu that)
+    poster_cols = [((30, 30, 34), (200, 200, 205)), ((250, 120, 40), (255, 235, 200))]
+    for k in range(2):
+        x0 = 2048 + k * 1024
+        c0, c1 = poster_cols[k]
+        frame = Image.fromarray(gradient(1024, 1024, c0, c1, vertical=True), "RGB")
+        fd = ImageDraw.Draw(frame)
+        if k == 0:
+            # anh den trang kieu nhiep anh: duong chan troi thanh pho
+            for s in range(40):
+                bw = int(rng.integers(30, 110))
+                bh = int(rng.integers(120, 560))
+                bx = int(rng.integers(-40, 1024))
+                tone = int(rng.integers(20, 70))
+                fd.rectangle([bx, 640 - bh, bx + bw, 640], fill=(tone, tone, tone + 4))
+                for wy in range(640 - bh + 14, 630, 22):
+                    if rng.random() < 0.5:
+                        fd.rectangle([bx + 6, wy, bx + bw - 6, wy + 7], fill=(210, 210, 214))
+            fd.rectangle([0, 640, 1023, 1023], fill=(26, 26, 30))
+        else:
+            for s in range(9):
+                r = int(rng.integers(60, 260))
+                cx, cy = int(rng.integers(0, 1024)), int(rng.integers(0, 700))
+                fd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 255, 255), width=int(rng.integers(8, 24)))
+        if font_path:
+            # chu can giua trong x 170-854: tranh co the cat bot hai ben de thanh kho dung (center_gai._poster)
+            for text, size, y, fill, stroke in ((AD_BRANDS[k * 3 % len(AD_BRANDS)], 200, 790, (255, 255, 255), 5),
+                                                (AD_WORDS[k + 4], 110, 660, (255, 240, 90), 3)):
+                f = fit_font(font_path, text, 684, size, size + 20)
+                if f:
+                    x0b, _, x1b, _ = fd.textbbox((0, 0), text, font=f, stroke_width=stroke)
+                    fd.text((512 - (x1b - x0b) / 2 - x0b, y), text, font=f, fill=fill, stroke_width=stroke,
+                            stroke_fill=(0, 0, 0))
+        img.paste(frame, (x0, 0))
+        de.rectangle([x0, 0, x0 + 1023, 1023], fill=70)
+        out["posters"].append(rect(x0, 0, 1024, 1024))
+
+    # ---- 32 bien doc cao: 2-4 doan, moi doan mot cua hang + o ghi tang
+    shops = list(CG_SHOPS)
+    rng.shuffle(shops)
+    si = 0
+    for i in range(32):
+        x0, y0 = (i % 16) * 256, 1024 + (i // 16) * 1536
+        n = int(rng.choice([1, 2, 2, 3, 3, 4]))
+        seg_h = 1536 // n
+        for s in range(n):
+            sy0 = y0 + s * seg_h
+            bg, fg, border, kind = SIGN_STYLES[int(rng.integers(0, len(SIGN_STYLES)))]
+            word = shops[si % len(shops)]
+            si += 1
+            d.rectangle([x0, sy0, x0 + 255, sy0 + seg_h - 1], fill=bg)
+            de.rectangle([x0, sy0, x0 + 255, sy0 + seg_h - 1], fill=150 if kind == "lightbox" else 6)
+            d.rectangle([x0 + 6, sy0 + 6, x0 + 249, sy0 + seg_h - 7], outline=border, width=5)
+            if kind == "neon":
+                de.rectangle([x0 + 6, sy0 + 6, x0 + 249, sy0 + seg_h - 7], outline=210, width=5)
+            label_h = min(150, int(seg_h * 0.2))
+            chars_h = seg_h - label_h - 40
+            per = min(220, chars_h / max(1, len(word)))
+            top = sy0 + 20 + (chars_h - per * len(word)) / 2
+            vertical_text(x0, top, x0 + 256, top + per * len(word), word, fg, 255, pad=0.1)
+            fb = (x0 + 18, sy0 + seg_h - label_h - 14, x0 + 238, sy0 + seg_h - 18)
+            d.rectangle(fb, fill=fg)
+            text_or_glyphs((fb[0] + 8, fb[1] + 6, fb[2] - 8, fb[3] - 6), CG_FLOORS[int(rng.integers(0, len(CG_FLOORS)))],
+                           bg, 200, 90)
+        out["tall"].append({"rect": rect(x0, y0, 256, 1536), "segments": n})
+
+    img.save(os.path.join(OUT_DIR, "T_CGSigns_C.jpg"), quality=90, subsampling=0, optimize=True)
+    emi = emi.filter(ImageFilter.GaussianBlur(1.2))
+    emi.save(os.path.join(OUT_DIR, "T_CGSigns_E.jpg"), quality=90, optimize=True)
+    return out
+
+
+# ------------------------------------------------------------------------------------------
 
 # ten buoc -> ten bo texture (T_<bo>_C/N/M) co the thay bang ban quet that
 SCANNABLE = {"asphalt": "Asphalt", "paver": "Paver", "concrete": "Concrete", "walltile": "WallTile",
@@ -968,6 +1162,9 @@ def main():
     if not only or "screens" in only:
         atlas["screens"] = make_screens(Gen(a.seed + 7002), font)
         print(f"  screens    {len(atlas['screens'])} khung")
+    if not only or "cgsigns" in only:
+        atlas["cg_signs"] = make_cg_signs(Gen(a.seed + 7003), font)
+        print(f"  cgsigns    {len(atlas['cg_signs']['tall'])} bien doc, {len(atlas['cg_signs']['wide'])} bien ngang")
     atlas["note"] = "Sinh boi Tools/make_textures.py. Chu tren bien hieu/quang cao la tu chung chung, ten hieu hu cau."
     with open(atlas_path, "w", encoding="utf-8") as f:
         json.dump(atlas, f, ensure_ascii=False, indent=1)

@@ -13,6 +13,15 @@ Mặt tiền có **chi tiết hình học thật**: khung cửa sổ, nẹp đ�
 che lối vào (157.480 chi tiết, vẽ bằng instancing). 17 màn hình LED lớn đổi hình và hắt màu xuống mặt đường.
 Hàng cây keyaki, ginkgo và phong, xe buýt đỗ bật đèn, sương mù thể tích quanh đèn. Phím **G** chọn 5 mức chất lượng.
 Chi tiết bản nâng cấp: [`docs/NANG_CAP_DO_HOA_V1.md`](docs/NANG_CAP_DO_HOA_V1.md).
+
+**Phố Center Gai (渋谷センター街)** được dựng lại theo ảnh chụp thật, đoạn 258 m từ giao lộ Scramble:
+- mặt phố phẳng từ tường sang tường: giữa lát gạch xương cá, viền đá trắng, hai bên lát gạch xám;
+- cổng vòm hai tay cong ở đầu phố;
+- 13 cột đèn chùm bóng cầu;
+- biển dọc dày đặc, nắp rãnh, dây điện.
+
+Ảnh thật đặt cạnh ảnh trước/sau, số đo và việc cần làm trong Editor có trong
+[`docs/CENTER_GAI.md`](docs/CENTER_GAI.md).
 Mặt đường, vỉa hè, bê tông, tường, cỏ và vỏ cây dùng **texture quét từ ảnh chụp vật liệu thật** (Poly Haven, CC0),
 đúng kích thước ngoài đời. Các thứ riêng của Tokyo (biển hiệu, màn hình LED, gạch dẫn đường, nắp cống, lá cây) và mô hình
 thì sinh bằng code. Mọi thứ đã có sẵn trong thư mục, không cần tải thêm.
@@ -24,12 +33,14 @@ README.md                  file này
 Data/shibuya_osm.json.gz   dữ liệu OSM thô đã tải (© OpenStreetMap contributors, ODbL)
 Tools/
   fetch_osm.py             tải dữ liệu OSM (Overpass, nếu lỗi thì dùng API chính của OSM)
-  make_textures.py         sinh 39 texture PBR bằng code (nhựa đường, gạch lát, bê tông, tường, vỏ cây, lá,
-                           nắp cống, gạch dẫn đường, biển hiệu, 16 khung hình màn hình LED) + atlas.json
-  fetch_scans.py           tải 7 bộ texture quét từ ảnh thật (Poly Haven, CC0) và đóng gói thay cho bản sinh bằng code
+  make_textures.py         sinh 41 texture PBR bằng code (nhựa đường, gạch lát, bê tông, tường, vỏ cây, lá,
+                           nắp cống, gạch dẫn đường, biển hiệu, biển phố Center Gai, 16 khung hình màn hình LED)
+                           + atlas.json
+  fetch_scans.py           tải 9 bộ texture quét từ ảnh thật (Poly Haven, CC0) và đóng gói thay cho bản sinh bằng code
   make_props.py            sinh mô hình cây (keyaki, ginkgo, phong), xe buýt, ống mưa và 12 mô-đun mặt tiền (.glb)
   build_tiles.py           dựng 36 ô bản đồ .glb, file thế giới shibuya_world.json và vị trí chi tiết mặt tiền
   facade_details.py        đặt khung cửa sổ, nẹp đố kính, máy lạnh, ống, chụp gió, mái hiên theo đúng lưới cửa sổ của shader
+  center_gai.py            phố Center Gai theo ảnh thật: mặt lát 3 dải, cổng vòm, cột đèn, biển hiệu, nắp rãnh, dây điện
   street_props.py          đồ vật phố gắn vào các ô: biển hiệu, màn hình LED, cột điện, dây điện, đèn giao thông,
                            rào chắn, gạch dẫn đường, nắp cống, máy lạnh/bồn nước trên mái, vị trí cây và xe buýt
   check_mesh.py            kiểm tra các ô .glb và file JSON (thêm --khronos: chạy gltf-validator chính thức)
@@ -38,7 +49,7 @@ Unreal/TokyoTrip/
   TokyoTrip.uproject       dự án UE 5.7 (C++)
   Config/                  cấu hình đồ họa: Lumen, VSM, Nanite, TSR; 5 mức chất lượng trong DefaultScalability.ini
   Source/TokyoTrip/        13 class C++ chính và module TokyoGraphics (xem bên dưới)
-  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 29 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
+  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 32 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
   Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình
   Content/MapData/shibuya_facade.json + .bin   157.480 chi tiết mặt tiền (vị trí, hướng, kích thước, loại)
   MapData/Tiles/T_xx_yy.glb  36 ô bản đồ (250 × 250 m mỗi ô)
@@ -48,6 +59,7 @@ Unreal/TokyoTrip/
 docs/
   KIEM_TRA_DO_HOA.md       Giai đoạn 1: kiểm tra đồ họa trước khi nâng cấp
   NANG_CAP_DO_HOA_V1.md    Giai đoạn 2–7: từng file đã sửa, việc cần làm trong Editor, số liệu, ảnh trước/sau
+  CENTER_GAI.md            phố Center Gai dựng theo ảnh thật: nguồn ảnh, số đo, hiệu chỉnh màu, ảnh so sánh, việc cần làm
 ```
 
 ## Cần có
@@ -75,8 +87,8 @@ docs/
    Unreal tự tìm file trong `Content/Python`. Đừng chuyển ô lệnh sang chế độ *Python*: ở đó lệnh `py` không chạy.
    Nếu bạn đã dựng bản đồ từ bản cũ, **bắt buộc dùng `--reimport`** để nhập lại các ô có đồ vật phố mới.)
    Script làm các việc sau:
-   - nhập 39 texture vào `/Game/Tokyo/Textures` (đúng kiểu sRGB/normal/mask);
-   - tạo `MPC_TokyoTime` (Night, Hour, Clock, Wetness, Rain, Season, Wind) và 29 vật liệu PBR trong `/Game/Tokyo/Materials`;
+   - nhập 47 texture vào `/Game/Tokyo/Textures` (đúng kiểu sRGB/normal/mask);
+   - tạo `MPC_TokyoTime` (Night, Hour, Clock, Wetness, Rain, Season, Wind) và 32 vật liệu PBR trong `/Game/Tokyo/Materials`;
    - nhập 36 ô `.glb` với Nanite, va chạm kiểu "complex as simple" và UV 32 bit, rồi gắn vật liệu theo tên slot;
    - nhập cây, xe buýt, ống mưa vào `/Game/Tokyo/Props` và 12 mô-đun mặt tiền vào `/Game/Tokyo/Facade` (Nanite);
    - so khung bao của từng ô với `shibuya_world.json`, tự sửa nếu trục bị đảo khi nhập glTF;
@@ -146,7 +158,7 @@ python fetch_osm.py                 # tải lại OSM -> ../Data/shibuya_osm.jso
 python make_textures.py             # -> MapData/Textures/*.jpg|png + atlas.json (cần font Nhật: IPAGothic, Noto CJK
                                     #    hoặc Meiryo của Windows; chỉ định bằng --font duong/dan/font.ttf).
                                     #    Bỏ qua các bộ đã thay bằng bản quét (ghi trong sources.json).
-python fetch_scans.py               # (tùy chọn) tải lại 7 bộ texture quét; --res 4k nếu muốn nét hơn
+python fetch_scans.py               # (tùy chọn) tải lại 9 bộ texture quét; --res 4k nếu muốn nét hơn
 python make_props.py                # -> MapData/Props/*.glb (cây, xe buýt, ống mưa) + MapData/Facade/*.glb (12 mô-đun)
 python build_tiles.py               # -> MapData/Tiles/*.glb + Content/MapData/shibuya_world.json
                                     #    + Content/MapData/shibuya_facade.json/.bin (chi tiết mặt tiền)
@@ -160,6 +172,7 @@ Cách dựng:
 - Nhà là các khối đùn lên theo chiều cao OSM (`height`, `building:levels`). Không có số liệu thì chiều cao được đặt theo loại nhà.
 - Mỗi nhà có một cửa ở bức tường nhìn ra đường gần nhất.
 - Vỉa hè cao 15 cm, có bó vỉa ở mép lòng đường. Đường ô tô, bãi đỗ xe và phố đi bộ nằm ở cao độ 0.
+- Phố Center Gai (`center_gai.py`) không có vỉa hè: mặt lát ở cao độ 0 chạy sát chân tường hai bên, như ngoài đời.
 - Có vạch sang đường, vạch giữa đường và vạch dừng trước vạch sang đường (xe đi bên trái).
   Cầu cạn và đường ray trên cao có trụ đỡ, lan can và dốc lên xuống.
 - Phần tháp (`building:part`) lấy kiểu mặt tiền của nhà mẹ. Phần cao từ 45 m thành tường kính.
@@ -175,8 +188,8 @@ Cách dựng:
 | Nhà | ~1.801 | 3.674 trong vùng dữ liệu (2.012 trong vùng lõi) |
 | Cửa vào nhà | ~1.783 | 1.966 |
 | Ô bản đồ | 35 | 36 (lưới 6 × 6, mỗi ô 250 m) |
-| Tam giác | ~86k | ~146k (nhiều hơn do có cầu cạn, bó vỉa và vạch kẻ đường) |
-| Đèn đường | ~910 | 1.233 |
+| Tam giác | ~86k | ~917k (nhiều hơn do có cầu cạn, bó vỉa, vạch kẻ đường, đồ vật phố và phố Center Gai) |
+| Đèn đường | ~910 | 1.241 (13 cột trong số đó là kiểu riêng của Center Gai) |
 | Chỗ đỗ xe | 42 | 86 (trong 61 bãi đỗ ngoài trời) |
 | Loại nội thất | 11 | 11 |
 
@@ -190,7 +203,7 @@ Các con số lệch vì dữ liệu OSM hiện tại chi tiết hơn lúc lập
 | `ATokyoPlayerController` | ví, menu mua bán, thang máy, vào/ra nhà, lên/xuống xe, karaoke, lưu game |
 | `ATokyoCharacter` | đi bộ góc nhìn thứ nhất, đèn pin, nhấc và ném đồ vật, chụp ảnh. Chuột mượt, nhịp bước và rung tay nhẹ, độ sâu trường ảnh tự lấy nét. Input Enhanced tạo hoàn toàn trong code |
 | `ATokyoCar` | xe Chaos Vehicles, camera trong cabin (ghế phải) và camera sau xe, sơn clear coat, đèn pha LED và đèn phanh |
-| `ATokyoCity` | đọc `shibuya_world.json`: cửa (ISM), đèn đường, máy bán nước, hòm thư, con dấu, tượng Hachikō và Moyai, cổng Center Gai, xe đỗ, tường biên |
+| `ATokyoCity` | đọc `shibuya_world.json`: cửa (ISM), đèn đường, máy bán nước, hòm thư, con dấu, tượng Hachikō và Moyai, xe đỗ, tường biên (cổng Center Gai nằm trong ô bản đồ) |
 | `ATokyoInterior` | dựng nội thất từ khối cơ bản, đặt 1 km dưới mặt đường; 11 loại phòng |
 | `ATokyoDayNight` | quỹ đạo mặt trời thật của Tokyo, **một** DirectionalLight (mặt trời ban ngày, mặt trăng ban đêm), preset giờ (phím N), thời tiết (phím R), độ ướt mặt đường, mưa quanh camera, sương mù, ánh sáng ô nhiễm đô thị ban đêm, phơi sáng, bloom và cân bằng trắng theo giờ, cập nhật `MPC_TokyoTime` |
 | `ATokyoStreetDressing` | 1.175 cây (instanced, lá đung đưa theo gió), 10 xe buýt bật đèn, 17 đèn RectLight hắt màu của màn hình LED theo đúng khung hình đang chiếu |
@@ -293,7 +306,7 @@ Chọn actor trong level rồi sửa ở bảng *Details*:
   Nếu gặp lỗi, Output/Error List của Visual Studio sẽ chỉ đúng dòng cần sửa.
 - **`tokyo_import.py` cũng chưa được chạy trong Editor thật.** Tên thuộc tính Python có thể khác đôi chút giữa các bản 5.x.
   Script bọc các chỗ dễ đổi bằng `try` và ghi cảnh báo vào Output Log, thay vì dừng hẳn.
-  Mã HLSL của 29 vật liệu đã được kiểm tra bằng bộ giả lập API `unreal` và biên dịch thử, 0 lỗi, nhưng chưa qua trình biên dịch
+  Mã HLSL của 32 vật liệu đã được kiểm tra bằng bộ giả lập API `unreal` và biên dịch thử, 0 lỗi, nhưng chưa qua trình biên dịch
   vật liệu của Unreal. Nếu một vật liệu báo lỗi, Output Log sẽ ghi tên vật liệu và dòng HLSL.
 - **Ánh sáng và màu chưa được ngắm trên máy thật.** Các thông số (lux, nit, phơi sáng) được chọn theo số liệu ngoài đời.
   Có thể bạn vẫn cần chỉnh một chút theo mắt (xem phần *Chỉnh theo ý*).
@@ -313,7 +326,10 @@ Chọn actor trong level rồi sửa ở bảng *Details*:
 
 Texture quét lấy từ **Poly Haven** (https://polyhaven.com), giấy phép **CC0 1.0** (tài sản công cộng, không bắt buộc ghi công).
 Tên từng bản quét, trang gốc và tác giả có trong `MapData/Textures/sources.json`. Cảm ơn Charlotte Baglioni,
-Dario Barresi, Dimitrios Savva và Rico Cilliers.
+Dario Barresi, Dimitrios Savva, Rico Cilliers và Jan Burghardt.
+
+Ảnh chụp phố Center Gai dùng để đối chiếu (Wikimedia Commons) **không nằm trong game**.
+Danh sách ảnh, tác giả và giấy phép có trong `docs/CENTER_GAI.md`. Ảnh so sánh trong `docs/anh/cg_*.jpg` chỉ dùng ảnh CC0.
 
 Dữ liệu bản đồ © **OpenStreetMap contributors**, cấp phép **ODbL 1.0** (https://www.openstreetmap.org/copyright).
 Dòng ghi công này luôn hiện ở góc màn hình trong game, kể cả khi ẩn HUD để chụp ảnh. Đừng xóa nó.

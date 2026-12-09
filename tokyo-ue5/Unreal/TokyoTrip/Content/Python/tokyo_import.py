@@ -47,7 +47,8 @@ PROP_DIR = ROOT + "/Props"
 LEVEL = "/Game/Shibuya"
 TAG = "TokyoImport"
 SLOTS = ("Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail", "Marking", "Bridge",
-         "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole")
+         "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole",
+         "CGBrick", "CGPaver", "CGSign")   # 3 slot cuoi: pho Center Gai (Tools/center_gai.py)
 PROP_SLOTS = ("Bark", "Leaves", "CarPaint", "Glass", "Tire", "Trim", "Light", "Rain")
 PROPS = ("Tree_Keyaki", "Tree_Ginkgo", "Tree_Maple", "Bus", "RainCylinder")
 # Mo-dun chi tiet mat tien (Tools/make_props.py -> MapData/Facade/*.glb, danh sach trong shibuya_facade.json)
@@ -132,6 +133,10 @@ TEXTURES = {
     "T_Leaves_C": "color", "T_Leaves_N": "normal", "T_Leaves_M": "masks",
     "T_Manhole_C": "color", "T_Manhole_N": "normal", "T_Manhole_M": "masks",
     "T_Signs_C": "color", "T_Signs_E": "gray", "T_Screens": "color",
+    # pho Center Gai: gach nung xuong ca (giua pho), gach so le xam be (hai ben), atlas bien hieu rieng
+    "T_Herring_C": "color", "T_Herring_N": "normal", "T_Herring_M": "masks",
+    "T_BrickPave_C": "color", "T_BrickPave_N": "normal", "T_BrickPave_M": "masks",
+    "T_CGSigns_C": "color", "T_CGSigns_E": "gray",
 }
 
 TC = unreal.TextureCompressionSettings
@@ -1157,12 +1162,15 @@ float oSpec = spec;
 """
 
 
-def make_paver(name, tint, mpc, tx):
+def make_paver(name, tint, mpc, tx, tex="Paver", tiling=1 / 3.0):
+    """Mat lat gach. tex = bo texture T_<tex>_C/N/M; tiling = lan lap / met cua ban sinh bang code
+    (ban quet that duoc nhan ti le base_m / size_m qua tile())."""
     b = MatBuilder(name, mpc, tx)
+    uv = tile(tex, tiling)
     ins = ground_inputs(b) + [
-        ("PC", (b.tex("T_Paver_C", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
-        ("PN", (b.tex("T_Paver_N", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
-        ("PM", (b.tex("T_Paver_M", b.uv(0, tile("Paver", 1 / 3.0))), "RGB")),
+        ("PC", (b.tex(f"T_{tex}_C", b.uv(0, uv)), "RGB")),
+        ("PN", (b.tex(f"T_{tex}_N", b.uv(0, uv)), "RGB")),
+        ("PM", (b.tex(f"T_{tex}_M", b.uv(0, uv)), "RGB")),
         ("Grime", (b.tex("T_Grime", b.uv(0, 1 / 8.0)), "RGB")),
         ("Tint", b.vector("Tint", tint)),
     ]
@@ -1405,9 +1413,12 @@ def make_wire(mpc, tx):
 
 
 # ---- Bien hieu (atlas chu Nhat) ---------------------------------------------------------------
-# UV0 = toa do atlas, UV1 = (o atlas, so ngau nhien)
+# UV0 = toa do atlas, UV1 = (o atlas, so ngau nhien).
+# UV1.x < 0 (chi atlas Center Gai dung): -1 = chi sang ve dem (bong den cau, bien ten pho, chu cong vom),
+# -2 = khong bao gio sang (dai son, bang ron vai, tranh quang cao). Bien thuong (UV1.x >= 0) giu nguyen nhu cu.
 SIGN = LIB + r"""
 float rnd = UV1.y;
+float mode = UV1.x;
 float flick = 1.0;
 if (rnd > 0.92)
 {
@@ -1415,8 +1426,10 @@ if (rnd > 0.92)
     float k = tk.H12(float2(floor(tt), rnd * 53.0));
     flick = k > 0.8 ? 0.1 + 0.6 * frac(k * 9.1) : 1.0;
 }
-float dead = step(rnd, 0.03);
-float glow = SignGlow * lerp(SignDay, 1.0, Night) * flick * (1.0 - dead);
+float dead = step(rnd, 0.03) * step(-0.5, mode);
+float dayK = mode < -0.5 ? 0.0 : SignDay;
+float lit = mode < -1.5 ? 0.0 : 1.0;
+float glow = SignGlow * lerp(dayK, 1.0, Night) * flick * (1.0 - dead) * lit;
 float3 oEmissive = SC * SE * glow;
 float3 oBase = SC * 0.85;
 float oRough = 0.28;
@@ -1424,9 +1437,9 @@ float oSpec = 0.5;
 """
 
 
-def make_sign(mpc, tx):
-    b = MatBuilder("M_TokyoSign", mpc, tx)
-    ins = [("UV1", b.uv(1)), ("SC", (b.tex("T_Signs_C"), "RGB")), ("SE", (b.tex("T_Signs_E"), "R")),
+def make_sign(mpc, tx, name="M_TokyoSign", color="T_Signs_C", emissive="T_Signs_E"):
+    b = MatBuilder(name, mpc, tx)
+    ins = [("UV1", b.uv(1)), ("SC", (b.tex(color), "RGB")), ("SE", (b.tex(emissive), "R")),
            ("Night", b.mpc_param("Night")), ("TimeS", b.time()),
            ("SignGlow", b.scalar("SignGlow", 350.0)), ("SignDay", b.scalar("SignDay", 0.6))]
     b.shade("Sign", SIGN, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
@@ -1808,6 +1821,10 @@ def make_materials(mpc, tx):
          "Marking": make_marking(mpc, tx)}
     m["Sidewalk"] = make_paver("M_TokyoSidewalk", (0.95, 0.95, 0.97), mpc, tx)
     m["Footway"] = make_paver("M_TokyoFootway", (1.05, 0.80, 0.68), mpc, tx)
+    # Center Gai: tint lay tu do mau anh chup that (docs/CENTER_GAI.md): gach xuong ca ~ 0.5 lan do sang
+    # dai gach hai ben, am (do/luc ~ 1.2); dai hai ben xam be am
+    m["CGBrick"] = make_paver("M_TokyoCGBrick", (1.28, 1.16, 1.18), mpc, tx, "Herring", 1.0)
+    m["CGPaver"] = make_paver("M_TokyoCGPaver", (1.32, 1.24, 1.16), mpc, tx, "BrickPave", 1.0)
     m["Curb"] = make_concrete("M_TokyoCurb", mpc, tx, (0.85, 0.85, 0.83), 0.6, scale=1.0)
     m["Bridge"] = make_concrete("M_TokyoBridge", mpc, tx, (0.72, 0.72, 0.70), 0.9)
     m["Roof"] = make_concrete("M_TokyoRoof", mpc, tx, (0.42, 0.44, 0.42), 1.0, use_seed=True, scale=3.0)
@@ -1819,6 +1836,7 @@ def make_materials(mpc, tx):
     m["Metal"] = make_metal(mpc, tx)
     m["Wire"] = make_wire(mpc, tx)
     m["Sign"] = make_sign(mpc, tx)
+    m["CGSign"] = make_sign(mpc, tx, "M_TokyoCGSign", "T_CGSigns_C", "T_CGSigns_E")
     m["Screen"] = make_screen(mpc, tx)
     m["Signal"] = make_signal(mpc, tx)
     m["Awning"] = make_awning(mpc, tx)
