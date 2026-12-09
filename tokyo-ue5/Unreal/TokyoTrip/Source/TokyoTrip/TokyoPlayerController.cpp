@@ -6,6 +6,7 @@
 #include "TokyoInterior.h"
 #include "TokyoCity.h"
 #include "TokyoDayNight.h"
+#include "TokyoGraphics.h"
 #include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"
 #include "Sound/SoundWaveProcedural.h"
@@ -38,6 +39,12 @@ void ATokyoPlayerController::BeginPlay()
 	SetInputMode(FInputModeGameOnly());
 	SetShowMouseCursor(false);
 	EnsureLoaded();
+	// Chat luong do hoa: lan dau chay ban game thi do phan cung; luon ap dung do phan giai/Lumen theo muc.
+	if (TokyoGraphics::InitOnStart(GetWorld()))
+	{
+		Toast(FString::Printf(TEXT("Đã tự chọn đồ họa theo máy: %s. Bấm G để đổi."),
+			*TokyoGraphics::LevelName(TokyoGraphics::GetLevel())), ColInfo);
+	}
 
 	if (bLoaded)
 	{
@@ -71,8 +78,8 @@ void ATokyoPlayerController::EnsureLoaded()
 		if (ATokyoDayNight* DN = ATokyoDayNight::Get(this))
 		{
 			DN->SetDay(Day);
-			// Ban do hoa "gio xanh": luon mo man luc chang vang (tat bStartAtBlueHour de choi tiep gio da luu).
-			if (!DN->bStartAtBlueHour)
+			// Mo man o preset gio (mac dinh Ban ngay); dat StartPreset = Custom de choi tiep gio da luu.
+			if (!DN->StartsAtPreset())
 			{
 				DN->SetHour(Hour);
 			}

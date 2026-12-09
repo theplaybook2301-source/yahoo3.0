@@ -16,7 +16,8 @@ Viec script lam:
   4. Nhap 36 o ban do MapData/Tiles/*.glb (Nanite, va cham "complex as simple") va do vat MapData/Props/*.glb
      (cay, xe buyt, ong mua).
   5. Tao (hoac mo) level /Game/Shibuya: o ban do, TokyoCity, TokyoStreetDressing (cay, xe buyt, den man hinh),
-     TokyoDayNight (gio hoang hon, thoi tiet), mat troi, khi quyen, suong mu the tich, may, Post Process.
+     TokyoDayNight (preset gio: ngay/chieu vang/gio xanh/dem, thoi tiet), MOT den mat troi (cung la trang ve dem),
+     khi quyen, suong mu the tich, may, Post Process kieu anh chup.
 
 Cach chay (sau khi da build C++ va mo duoc du an):
   - Output Log, o lenh de che do "Cmd" (mac dinh):  py tokyo_import.py --reimport
@@ -1898,48 +1899,47 @@ def set_pp(st, name, value):
 
 def setup_post(ppv):
     st = ppv.get_editor_property("settings")
-    # Phoi sang tu dong (histogram) + local exposure giu chi tiet bien hieu sang va bong toi
+    # Hau ky kieu anh chup that (may anh/dien thoai tot), khong phai kieu phim: khong quang sai mau, khong hat
+    # phim, khong lens flare gia, vignette va motion blur rat nhe. Tonemapper Filmic mac dinh cua UE5, mau trung
+    # tinh. ATokyoDayNight doi khoang phoi sang, bloom, can bang trang theo gio khi choi.
+    # Phoi sang tu dong (histogram) trong khoang EV100 hep; local exposure nhe nhu che do HDR cua dien thoai.
     set_pp(st, "auto_exposure_method", E("AutoExposureMethod", "AEM_HISTOGRAM"))
-    set_pp(st, "auto_exposure_min_brightness", -4.0)
-    set_pp(st, "auto_exposure_max_brightness", 15.0)
+    set_pp(st, "auto_exposure_min_brightness", 9.0)
+    set_pp(st, "auto_exposure_max_brightness", 15.5)
     set_pp(st, "auto_exposure_bias", 0.3)
     set_pp(st, "auto_exposure_speed_up", 2.0)
     set_pp(st, "auto_exposure_speed_down", 1.2)
-    set_pp(st, "local_exposure_highlight_contrast_scale", 0.75)
-    set_pp(st, "local_exposure_shadow_contrast_scale", 0.85)
-    set_pp(st, "local_exposure_detail_strength", 1.1)
-    # Bloom nhe, lens flare rat nhe, vignette, quang sai mau, hat phim
+    set_pp(st, "local_exposure_highlight_contrast_scale", 0.8)
+    set_pp(st, "local_exposure_shadow_contrast_scale", 0.9)
+    set_pp(st, "local_exposure_detail_strength", 1.0)
     set_pp(st, "bloom_method", E("BloomMethod", "BM_SOG"))
-    set_pp(st, "bloom_intensity", 0.8)
+    set_pp(st, "bloom_intensity", 0.35)
     set_pp(st, "bloom_threshold", -1.0)
-    set_pp(st, "lens_flare_intensity", 0.12)
-    set_pp(st, "vignette_intensity", 0.32)
-    set_pp(st, "scene_fringe_intensity", 0.25)
-    set_pp(st, "film_grain_intensity", 0.06)
-    set_pp(st, "film_grain_intensity_shadows", 0.6)
-    # Motion blur vua phai
-    set_pp(st, "motion_blur_amount", 0.35)
-    set_pp(st, "motion_blur_max", 2.0)
-    # Tonemapper filmic (dang ACES) cua UE5, mau hoi lanh o vung toi, am o vung sang
-    set_pp(st, "film_slope", 0.86)
+    set_pp(st, "lens_flare_intensity", 0.0)
+    set_pp(st, "vignette_intensity", 0.18)
+    set_pp(st, "scene_fringe_intensity", 0.0)
+    set_pp(st, "film_grain_intensity", 0.0)
+    set_pp(st, "motion_blur_amount", 0.2)
+    set_pp(st, "motion_blur_max", 1.0)
+    set_pp(st, "white_temp", 6500.0)
+    # Tonemapper: dung gia tri mac dinh cua UE5 (khong pha mau xanh-cam kieu phim)
+    set_pp(st, "film_slope", 0.88)
     set_pp(st, "film_toe", 0.55)
-    set_pp(st, "film_shoulder", 0.28)
+    set_pp(st, "film_shoulder", 0.26)
     set_pp(st, "film_black_clip", 0.0)
     set_pp(st, "film_white_clip", 0.04)
-    set_pp(st, "color_saturation", unreal.Vector4(1.04, 1.04, 1.04, 1.0))
-    set_pp(st, "color_gain_shadows", unreal.Vector4(0.97, 1.0, 1.04, 1.0))
-    set_pp(st, "color_gain_highlights", unreal.Vector4(1.03, 1.0, 0.97, 1.0))
-    # Lumen: GI nhieu lan nay, phan chieu chat luong cao (anh bien hieu tren mat duong uot)
+    # Lumen. Gia tri o day de xem trong editor (tuong duong muc Rat cao); khi choi TokyoGraphics dat lai theo
+    # muc chat luong (phim G) de may yeu van chay duoc.
     set_pp(st, "dynamic_global_illumination_method", E("DynamicGlobalIlluminationMethod", "LUMEN"))
     set_pp(st, "reflection_method", E("ReflectionMethod", "LUMEN"))
-    set_pp(st, "lumen_scene_lighting_quality", 2.0)
-    set_pp(st, "lumen_scene_detail", 1.5)
+    set_pp(st, "lumen_scene_lighting_quality", 1.0)
+    set_pp(st, "lumen_scene_detail", 1.0)
     set_pp(st, "lumen_scene_view_distance", 25000.0)
-    set_pp(st, "lumen_final_gather_quality", 2.0)
+    set_pp(st, "lumen_final_gather_quality", 1.5)
     set_pp(st, "lumen_final_gather_lighting_update_speed", 1.5)
-    set_pp(st, "lumen_reflection_quality", 2.0)
+    set_pp(st, "lumen_reflection_quality", 1.5)
     set_pp(st, "lumen_max_trace_distance", 25000.0)
-    set_pp(st, "lumen_max_roughness_to_trace_reflections", 0.5)
+    set_pp(st, "lumen_max_roughness_to_trace_reflections", 0.45)
     set_pp(st, "lumen_surface_cache_resolution", 1.0)
     set_pp(st, "lumen_front_layer_translucency_reflections", True)
     hit = E("LumenRayLightingModeOverride", "HIT_LIGHTING_FOR_REFLECTIONS", "HIT_LIGHTING") or \
@@ -1972,15 +1972,18 @@ def build_level(world, tiles, xf, props, mats):
             a.set_actor_scale3d(unreal.Vector(scale, scale * mirror, scale))
             tag_actor(a, f"Tile_{t['name']}", "Tokyo/Tiles")
 
-    # Don vi vat ly that: mat troi ~85.000 lux, den duong 4.000 lm, emissive tinh bang nit (cd/m2).
-    # Nho vay ti le giua bau troi "gio xanh", den duong, bien hieu va man hinh LED dung nhu ngoai doi.
-    # Mat troi (ATokyoDayNight quay theo gio Tokyo). Mau do/cam luc hoang hon do khi quyen tu tinh.
+    # Don vi vat ly that: mat troi 110.000 lux ngoai khi quyen, den duong 4.000 lm, emissive tinh bang nit (cd/m2).
+    # Nho vay ti le giua bau troi, den duong, bien hieu va man hinh LED dung nhu ngoai doi.
+    # MOT DirectionalLight duy nhat: ATokyoDayNight quay no theo mat troi Tokyo, ban dem chuyen thanh mat trang.
+    # Mau do/cam luc hoang hon do khi quyen tu tinh.
     sun = eas.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 5000), unreal.Rotator(0, -40, 0))
     tag_actor(sun, "Sun", "Tokyo/Sky")
     sun_c = sun.get_component_by_class(unreal.DirectionalLightComponent)
     sun_c.set_mobility(unreal.ComponentMobility.MOVABLE)
     try_set(sun_c, "atmosphere_sun_light", True)
-    try_set(sun_c, "intensity", 85000.0)
+    try_set(sun_c, "intensity", 110000.0)
+    # Den chinh cho forward shading / vat trong suot / may: uu tien cao hon moi DirectionalLight khac
+    try_set(sun_c, "forward_shading_priority", 10, quiet=True)
     try_set(sun_c, "use_temperature", False)
     try_set(sun_c, "light_source_angle", 0.6)
     try_set(sun_c, "contact_shadow_length", 0.03)
@@ -2045,8 +2048,10 @@ def build_level(world, tiles, xf, props, mats):
     if city_cls is None or dn_cls is None or dress_cls is None:
         raise RuntimeError("Chua build module C++ TokyoTrip ban moi (thieu TokyoCity/TokyoDayNight/TokyoStreetDressing)")
     dn = tag_actor(eas.spawn_actor_from_class(dn_cls, unreal.Vector(0, 0, 0)), "TokyoDayNight", "Tokyo")
-    try_set(dn, "hour", 16.75)
-    try_set(dn, "start_at_blue_hour", True)
+    # Mo man ban ngay nhu anh chup Shibuya that; phim N doi Ngay / Chieu vang / Gio xanh / Dem
+    try_set(dn, "hour", 13.0)
+    try_set(dn, "start_at_blue_hour", False)
+    try_set(dn, "start_preset", E("TokyoTimePreset", "DAY"), quiet=True)
     rain = props.get("RainCylinder")
     if rain is not None:
         set_soft(dn, "rain_mesh", rain, rain.get_path_name())
@@ -2119,7 +2124,8 @@ def main(argv):
     if "--no-level" not in argv:
         build_level(world, tiles, xf, props, mats)
     eal.save_directory(ROOT, only_if_is_dirty=True, recursive=True)
-    log("Xong. Bam Play de bat dau o tuong Hachiko luc hoang hon. Phim R: doi thoi tiet. " + world.get("attribution", ""))
+    log("Xong. Bam Play de bat dau o tuong Hachiko luc ban ngay. Phim N: doi gio, R: thoi tiet, G: chat luong do hoa. "
+        + world.get("attribution", ""))
 
 
 main(sys.argv[1:])

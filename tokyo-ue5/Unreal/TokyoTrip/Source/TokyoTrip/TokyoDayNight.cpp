@@ -14,6 +14,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/KismetMaterialLibrary.h"
+#include "UObject/UnrealType.h"
+#include "UObject/UObjectIterator.h"
 #include "EngineUtils.h"
 
 namespace
@@ -36,6 +38,26 @@ namespace
 		{ 650.f, 1600.f, 280.f, 0.42f },
 		{ 1500.f, 2400.f, 460.f, 0.30f },
 	};
+
+	// Dat mot thuoc tinh int theo ten qua reflection. Khong gay loi bien dich neu ban engine doi ten hay bo
+	// thuoc tinh; tra ve true neu gia tri vua thay doi.
+	bool SetIntPropertyByName(UObject* Obj, const TCHAR* Name, int32 Value)
+	{
+		if (!Obj)
+		{
+			return false;
+		}
+		FIntProperty* Prop = FindFProperty<FIntProperty>(Obj->GetClass(), FName(Name));
+		if (!Prop || Prop->GetPropertyValue_InContainer(Obj) == Value)
+		{
+			return false;
+		}
+		Prop->SetPropertyValue_InContainer(Obj, Value);
+		return true;
+	}
+
+	// Do uu tien forward shading cua den chinh: cao hon moi DirectionalLight khac (mac dinh 0).
+	constexpr int32 SunForwardShadingPriority = 10;
 }
 
 ATokyoDayNight::ATokyoDayNight()
@@ -46,13 +68,8 @@ ATokyoDayNight::ATokyoDayNight()
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
 
-	// Anh trang rat nhe (lux that); khong lam "mat troi" cua bau troi.
-	MoonLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("MoonLight"));
-	MoonLight->SetupAttachment(Root);
-	MoonLight->Intensity = 0.f;
-	MoonLight->LightColor = FColor(150, 170, 255);
-	// Trang chi 0,3 lux: bo bong de khong ton them mot ban do bong VSM.
-	MoonLight->SetCastShadows(false);
+	// Khong tao DirectionalLight thu hai cho mat trang nua: hai den dinh huong cung do uu tien la nguyen nhan
+	// canh bao "Multiple directional lights are competing". Mat trang dung chinh den Sun cua level (UpdateSunLight).
 
 	TimeCollection = TSoftObjectPtr<UMaterialParameterCollection>(
 		FSoftObjectPath(TEXT("/Game/Tokyo/Materials/MPC_TokyoTime.MPC_TokyoTime")));
@@ -101,17 +118,36 @@ ATokyoDayNight::FWeatherLook ATokyoDayNight::LookFor(ETokyoWeather InWeather)
 	}
 }
 
+FString ATokyoDayNight::PresetName(ETokyoTimePreset InPreset)
+{
+	switch (InPreset)
+	{
+	case ETokyoTimePreset::Day:        return TEXT("Ban ngày");
+	case ETokyoTimePreset::GoldenHour: return TEXT("Chiều vàng");
+	case ETokyoTimePreset::BlueHour:   return TEXT("Giờ xanh (chạng vạng)");
+	case ETokyoTimePreset::Night:      return TEXT("Ban đêm");
+	default:                           return TEXT("Tùy chỉnh");
+	}
+}
+
+ETokyoTimePreset ATokyoDayNight::GetStartPreset() const
+{
+	return bStartAtBlueHour ? ETokyoTimePreset::BlueHour : StartPreset;
+}
+
 void ATokyoDayNight::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
-	MoonLight->SetAtmosphereSunLight(false);
+	HideLegacyLights();
 	UWorld* World = GetWorld();
 	if (World && !World->IsGameWorld() && !IsTemplate())
 	{
-		// Xem truoc trong editor: dung gio xanh, thoi tiet, do uot ngay lap tuc.
-		if (bStartAtBlueHour)
+		// Xem truoc trong editor: dung preset gio, thoi tiet, do uot ngay lap tuc.
+		const ETokyoTimePreset StartP = GetStartPreset();
+		LastPreset = StartP;
+		if (StartP != ETokyoTimePreset::Custom)
 		{
-			Hour = SolveBlueHour();
+			Hour = HourForPreset(StartP);
 		}
 		Wetness = FMath::Max(InitialWetness, LookFor(Weather).Rain > 0.f ? 0.85f : 0.f);
 		FindSceneActors();
@@ -124,15 +160,17 @@ void ATokyoDayNight::BeginPlay()
 {
 	Super::BeginPlay();
 	GDayNight = this;
-	MoonLight->SetAtmosphereSunLight(false);
+	HideLegacyLights();
 	Collection = TimeCollection.LoadSynchronous();
 	if (!Collection)
 	{
 		UE_LOG(LogTokyo, Warning, TEXT("Chua co MPC_TokyoTime (chay tokyo_import.py): cua so se khong sang ve dem."));
 	}
-	if (bStartAtBlueHour)
+	const ETokyoTimePreset StartP = GetStartPreset();
+	LastPreset = StartP;
+	if (StartP != ETokyoTimePreset::Custom)
 	{
-		Hour = SolveBlueHour();
+		Hour = HourForPreset(StartP);
 	}
 	Clock = 0.f;
 	Wetness = FMath::Max(InitialWetness, LookFor(Weather).Rain > 0.f ? 0.85f : 0.f);
@@ -140,6 +178,21 @@ void ATokyoDayNight::BeginPlay()
 	BuildRain();
 	UpdateWeather(0.f, true);
 	UpdateSky();
+}
+
+void ATokyoDayNight::HideLegacyLights()
+{
+	// Level luu tu ban truoc co the con component MoonLight (DirectionalLight thu hai) trong actor nay.
+	// An no di de chi con mot den dinh huong; khong xoa gi trong level.
+	TInlineComponentArray<UDirectionalLightComponent*> Own(this);
+	for (UDirectionalLightComponent* L : Own)
+	{
+		if (L && L->IsVisible())
+		{
+			L->SetVisibility(false);
+			UE_LOG(LogTokyo, Log, TEXT("An den dinh huong cu %s trong TokyoDayNight (mat trang nay dung den Sun)."), *L->GetName());
+		}
+	}
 }
 
 void ATokyoDayNight::FindSceneActors()
@@ -151,11 +204,26 @@ void ATokyoDayNight::FindSceneActors()
 	}
 	if (!Sun.IsValid())
 	{
+		// Uu tien den dang lam "mat troi cua khi quyen"; neu khong co thi lay den dau tien.
+		ADirectionalLight* First = nullptr;
 		for (TActorIterator<ADirectionalLight> It(World); It; ++It)
 		{
-			Sun = *It;
-			break;
+			if (!First)
+			{
+				First = *It;
+			}
+			const ULightComponent* LC = It->GetLightComponent();
+			if (LC && LC->IsUsedAsAtmosphereSunLight())
+			{
+				Sun = *It;
+				break;
+			}
 		}
+		if (!Sun.IsValid() && First)
+		{
+			Sun = First;
+		}
+		PrepareSunLight();
 	}
 	if (!Fog.IsValid())
 	{
@@ -194,6 +262,62 @@ void ATokyoDayNight::FindSceneActors()
 	}
 }
 
+void ATokyoDayNight::PrepareSunLight()
+{
+	ADirectionalLight* S = Sun.Get();
+	if (!S)
+	{
+		UE_LOG(LogTokyo, Warning, TEXT("Level chua co DirectionalLight: chay tokyo_import.py de dung lai bau troi."));
+		return;
+	}
+	if (USceneComponent* SC = S->GetRootComponent())
+	{
+		if (SC->Mobility != EComponentMobility::Movable)
+		{
+			SC->SetMobility(EComponentMobility::Movable);
+		}
+	}
+	UDirectionalLightComponent* DLC = Cast<UDirectionalLightComponent>(S->GetLightComponent());
+	if (!DLC)
+	{
+		return;
+	}
+	// Den nay la den duy nhat cho forward shading, vat trong suot, may the tich va khi quyen.
+	if (SetIntPropertyByName(DLC, TEXT("ForwardShadingPriority"), SunForwardShadingPriority))
+	{
+		DLC->MarkRenderStateDirty();
+	}
+	if (!DLC->IsUsedAsAtmosphereSunLight())
+	{
+		DLC->SetAtmosphereSunLight(true);
+	}
+
+	// Bao (khong xoa) cac den dinh huong khac nguoi dung tu them vao level.
+	if (bWarnedExtraLights)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	TArray<FString> Extra;
+	for (TObjectIterator<UDirectionalLightComponent> It; It; ++It)
+	{
+		UDirectionalLightComponent* Other = *It;
+		if (Other && Other != DLC && Other->GetWorld() == World && Other->IsRegistered() && Other->IsVisible() &&
+			Other->GetOwner() != this)
+		{
+			Extra.Add(Other->GetOwner() ? Other->GetOwner()->GetName() : Other->GetName());
+		}
+	}
+	if (Extra.Num() > 0)
+	{
+		bWarnedExtraLights = true;
+		UE_LOG(LogTokyo, Warning,
+			TEXT("Level co them %d DirectionalLight ngoai %s: %s. Den chinh da duoc uu tien (ForwardShadingPriority %d); ")
+			TEXT("nen tat cac den kia de anh sang khong bi nhan doi."),
+			Extra.Num(), *S->GetName(), *FString::Join(Extra, TEXT(", ")), SunForwardShadingPriority);
+	}
+}
+
 void ATokyoDayNight::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -229,6 +353,42 @@ void ATokyoDayNight::AddHours(float Hours)
 	UpdateSky();
 }
 
+void ATokyoDayNight::ApplyPreset(ETokyoTimePreset InPreset)
+{
+	LastPreset = InPreset;
+	if (InPreset != ETokyoTimePreset::Custom)
+	{
+		Hour = HourForPreset(InPreset);
+	}
+	UpdateSky();
+}
+
+FString ATokyoDayNight::CyclePreset()
+{
+	ETokyoTimePreset Next = ETokyoTimePreset::Day;
+	switch (LastPreset)
+	{
+	case ETokyoTimePreset::Day:        Next = ETokyoTimePreset::GoldenHour; break;
+	case ETokyoTimePreset::GoldenHour: Next = ETokyoTimePreset::BlueHour; break;
+	case ETokyoTimePreset::BlueHour:   Next = ETokyoTimePreset::Night; break;
+	default:                           Next = ETokyoTimePreset::Day; break;
+	}
+	ApplyPreset(Next);
+	return PresetName(Next);
+}
+
+float ATokyoDayNight::HourForPreset(ETokyoTimePreset InPreset) const
+{
+	switch (InPreset)
+	{
+	case ETokyoTimePreset::Day:        return DayHour;
+	case ETokyoTimePreset::GoldenHour: return SolveAfternoonElevation(GoldenHourSunElevation);
+	case ETokyoTimePreset::BlueHour:   return SolveAfternoonElevation(BlueHourSunElevation);
+	case ETokyoTimePreset::Night:      return NightHour;
+	default:                           return Hour;
+	}
+}
+
 FString ATokyoDayNight::GetClockText() const
 {
 	const int32 Minutes = FMath::FloorToInt(Hour * 60.f);
@@ -250,6 +410,7 @@ void ATokyoDayNight::SetIndoor(bool bNewIndoor)
 		}
 	}
 	UpdateRain();
+	UpdateCamera();
 	PushParameters();
 }
 
@@ -305,17 +466,6 @@ void ATokyoDayNight::UpdateWeather(float DeltaSeconds, bool bInstant)
 
 	Night = FMath::Max(NightSun, Overcast);
 
-	if (ADirectionalLight* S = Sun.Get())
-	{
-		if (ULightComponent* LC = S->GetLightComponent())
-		{
-			const float Lux = SunLux * SunMul;
-			if (!FMath::IsNearlyEqual(LC->Intensity, Lux, FMath::Max(1.f, Lux * 0.002f)))
-			{
-				LC->SetIntensity(Lux);
-			}
-		}
-	}
 	if (AExponentialHeightFog* F = Fog.Get())
 	{
 		if (UExponentialHeightFogComponent* FC = F->GetComponent())
@@ -341,19 +491,8 @@ void ATokyoDayNight::UpdateWeather(float DeltaSeconds, bool bInstant)
 			}
 		}
 	}
-	MoonLight->SetIntensity(MoonLux * NightSun * FMath::Clamp(1.f - Overcast * 2.f, 0.f, 1.f));
-
-	// Phoi sang: dem toi hon de giu khong khi, bien hieu va man hinh noi bat.
-	if (APostProcessVolume* P = Post.Get())
-	{
-		const float Bias = FMath::Lerp(DayExposureBias, NightExposureBias, NightSun);
-		if (FMath::Abs(Bias - LastBias) > 0.01f)
-		{
-			P->Settings.bOverride_AutoExposureBias = true;
-			P->Settings.AutoExposureBias = Bias;
-			LastBias = Bias;
-		}
-	}
+	UpdateSunLight();
+	UpdateCamera();
 	PushParameters();
 }
 
@@ -473,11 +612,11 @@ void ATokyoDayNight::SunAt(float InHour, double& OutAltRad, double& OutAzRad) co
 	OutAzRad = Az;
 }
 
-float ATokyoDayNight::SolveBlueHour() const
+float ATokyoDayNight::SolveAfternoonElevation(float ElevationDeg) const
 {
-	// Buoi chieu do cao mat troi giam dan: chia doi tim gio mat troi o BlueHourSunElevation.
-	const double Target = FMath::DegreesToRadians(static_cast<double>(BlueHourSunElevation));
-	double Lo = 13.0;
+	// Sau buoi trua do cao mat troi giam dan: chia doi tim gio mat troi o do cao can tim.
+	const double Target = FMath::DegreesToRadians(static_cast<double>(ElevationDeg));
+	double Lo = 12.0;
 	double Hi = 23.5;
 	double Alt = 0.0;
 	double Az = 0.0;
@@ -509,35 +648,81 @@ float ATokyoDayNight::SolveBlueHour() const
 
 void ATokyoDayNight::UpdateSky()
 {
-	double Alt = 0.0;
-	double Az = 0.0;
-	SunAt(Hour, Alt, Az);
-	SunElevation = static_cast<float>(FMath::RadiansToDegrees(Alt));
+	SunAt(Hour, SunAltRad, SunAzRad);
+	SunElevation = static_cast<float>(FMath::RadiansToDegrees(SunAltRad));
 	NightSun = 1.f - FMath::SmoothStep(-6.f, 4.f, SunElevation);
 	Night = FMath::Max(NightSun, Overcast);
+	UpdateSunLight();
+	UpdateCamera();
+	PushParameters();
+}
 
-	// Truc the gioi: X = Dong, Y = Nam, Z = len.
-	const FVector ToSun(FMath::Sin(Az) * FMath::Cos(Alt), -FMath::Cos(Az) * FMath::Cos(Alt), FMath::Sin(Alt));
-	if (ADirectionalLight* S = Sun.Get())
+void ATokyoDayNight::UpdateSunLight()
+{
+	ADirectionalLight* S = Sun.Get();
+	ULightComponent* LC = S ? S->GetLightComponent() : nullptr;
+	if (!LC)
 	{
-		if (USceneComponent* SC = S->GetRootComponent())
-		{
-			if (SC->Mobility != EComponentMobility::Movable)
-			{
-				SC->SetMobility(EComponentMobility::Movable);
-			}
-		}
-		S->SetActorRotation((-ToSun).Rotation());
+		return;
+	}
+	// Mot DirectionalLight cho ca ngay lan dem. Mat troi tat dan trong 3 do tren MoonSwitchElevation, trang sang
+	// dan trong 3 do duoi do; luc doi huong cuong do bang 0 nen bau troi va bong khong giat.
+	const float SunFade = FMath::Clamp((SunElevation - MoonSwitchElevation) / 3.f, 0.f, 1.f);
+	const float MoonFade = FMath::Clamp((MoonSwitchElevation - SunElevation) / 3.f, 0.f, 1.f);
+	bMoonMode = SunElevation < MoonSwitchElevation;
+
+	double Alt = SunAltRad;
+	double Az = SunAzRad;
+	float Lux = SunLux * SunMul * SunFade;
+	FLinearColor Color = FLinearColor::White; // mau do/cam luc hoang hon do SkyAtmosphere tu tinh
+	if (bMoonMode)
+	{
+		// Trang o phia doi dien mat troi. SkyAtmosphere ve no thanh dia sang nho (~2.500 nit nhu trang that).
+		Az = SunAzRad + UE_DOUBLE_PI;
+		Alt = FMath::DegreesToRadians(static_cast<double>(MoonElevation));
+		Lux = MoonLux * MoonFade * FMath::Clamp(1.f - Overcast * 2.f, 0.f, 1.f);
+		Color = MoonColor;
 	}
 
-	// Trang o phia doi dien, cao 40 do.
-	const double MoonAz = Az + UE_DOUBLE_PI;
-	const double MoonAlt = FMath::DegreesToRadians(40.0);
-	const FVector ToMoon(FMath::Sin(MoonAz) * FMath::Cos(MoonAlt), -FMath::Cos(MoonAz) * FMath::Cos(MoonAlt), FMath::Sin(MoonAlt));
-	MoonLight->SetWorldRotation((-ToMoon).Rotation());
-	MoonLight->SetIntensity(MoonLux * NightSun * FMath::Clamp(1.f - Overcast * 2.f, 0.f, 1.f));
+	// Truc the gioi: X = Dong, Y = Nam, Z = len.
+	const FVector ToLight(FMath::Sin(Az) * FMath::Cos(Alt), -FMath::Cos(Az) * FMath::Cos(Alt), FMath::Sin(Alt));
+	S->SetActorRotation((-ToLight).Rotation());
+	if (!FMath::IsNearlyEqual(LC->Intensity, Lux, FMath::Max(1e-3f, Lux * 0.002f)))
+	{
+		LC->SetIntensity(Lux);
+	}
+	if (LC->LightColor != Color.ToFColor(true))
+	{
+		LC->SetLightColor(Color);
+	}
+}
 
-	PushParameters();
+void ATokyoDayNight::UpdateCamera()
+{
+	APostProcessVolume* P = Post.Get();
+	if (!P)
+	{
+		return;
+	}
+	// Phoi sang tu dong trong khoang hep theo gio: ngay sang ro, dem van la dem (bien hieu va man hinh noi bat).
+	const float N = NightSun;
+	const float MinEV = bIndoor ? IndoorMinEV100 : FMath::Lerp(DayMinEV100, NightMinEV100, N);
+	const float MaxEV = FMath::Max(MinEV, bIndoor ? IndoorMaxEV100 : FMath::Lerp(DayMaxEV100, NightMaxEV100, N));
+	const float Bias = bIndoor ? IndoorExposureBias : FMath::Lerp(DayExposureBias, NightExposureBias, N);
+	const float Bloom = FMath::Lerp(DayBloom, NightBloom, bIndoor ? 0.5f : N);
+	const float WhiteTemp = bIndoor ? DayWhiteTemp : FMath::Lerp(DayWhiteTemp, NightWhiteTemp, N);
+
+	FPostProcessSettings& St = P->Settings;
+	St.bOverride_AutoExposureMinBrightness = true;
+	St.AutoExposureMinBrightness = MinEV;
+	St.bOverride_AutoExposureMaxBrightness = true;
+	St.AutoExposureMaxBrightness = MaxEV;
+	St.bOverride_AutoExposureBias = true;
+	St.AutoExposureBias = Bias;
+	St.bOverride_BloomIntensity = true;
+	St.BloomIntensity = Bloom;
+	St.bOverride_WhiteTemp = true;
+	St.WhiteTemp = WhiteTemp;
 }
 
 void ATokyoDayNight::PushParameters()

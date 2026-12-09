@@ -540,6 +540,7 @@ void ATokyoHUD::DrawHelp(ATokyoPlayerController* PC)
 		TEXT("E: tương tác / mở cửa / mua / lên xe        Q: thoát menu"),
 		TEXT("Chuột trái: nhấc đồ vật        Chuột phải: ném (ghế, thùng, chậu cây...)"),
 		TEXT("F: đèn pin        P: chụp ảnh        T: tua nhanh 1 giờ        R: đổi thời tiết"),
+		TEXT("N: ngày / chiều vàng / giờ xanh / đêm        G: chất lượng đồ họa (Thấp → Điện ảnh)"),
 		TEXT("Tab / I: túi đồ        J: nhật ký & sổ đóng dấu        H / F1: trợ giúp"),
 		TEXT(""),
 		TEXT("LÁI XE"),

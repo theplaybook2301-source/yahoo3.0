@@ -48,9 +48,14 @@ public:
 	/** Lam muot chuot (giay); 0 = khong lam muot. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float LookSmoothing = 0.025f;
 
-	/** Do sau truong anh nhe, tu lay net vao vat o giua man hinh. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") bool bAutoFocus = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float FocusFStop = 2.0f;
+	/** Do sau truong anh lien tuc khi choi (kieu phim, mat nguoi khong thay mo nhu vay). Mac dinh tat. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") bool bAutoFocus = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float FocusFStop = 2.8f;
+
+	/** Khi bam P chup anh: lay net vao vat o tam man hinh va mo phong do sau truong anh cua may anh that
+	 *  (khau PhotoFStop) trong khung hinh duoc chup. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") bool bPhotoDepthOfField = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera") float PhotoFStop = 2.8f;
 
 	void DropHeld();
 	bool IsHolding() const;
@@ -87,6 +92,10 @@ private:
 	void OnCancel();
 	void OnSkipHour();
 	void OnWeather();
+	void OnTimePreset();
+	void OnGraphics();
+	float TraceFocusDistance() const;
+	void ApplyDepthOfField(bool bOn, float FStop);
 
 	UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Mapping;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> MoveAction;
@@ -107,6 +116,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> CancelAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HourAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> WeatherAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> TimePresetAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> GraphicsAction;
 
 	float HoldDistance = 160.f;
 	float MenuNavCooldown = 0.f;
@@ -117,4 +128,5 @@ private:
 	float FocusDistance = 1500.f;
 	float FocusTarget = 1500.f;
 	float FocusTimer = 0.f;
+	float PhotoDofTime = 0.f;
 };

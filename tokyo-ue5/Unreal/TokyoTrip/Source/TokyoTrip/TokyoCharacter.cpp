@@ -3,6 +3,7 @@
 #include "TokyoPlayerController.h"
 #include "TokyoUsable.h"
 #include "TokyoDayNight.h"
+#include "TokyoGraphics.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -31,12 +32,10 @@ ATokyoCharacter::ATokyoCharacter()
 	Camera->SetRelativeLocation(FVector(0.f, 0.f, 68.f)); // mat cao khoang 1,58 m
 	Camera->bUsePawnControlRotation = true;
 	Camera->SetFieldOfView(85.f);
-	// Do sau truong anh nhe (lay net tu dong trong Tick); cac thong so khac lay tu PostProcessVolume cua level.
+	// Do sau truong anh chi bat khi chup anh (hoac bAutoFocus); cac thong so khac lay tu PostProcessVolume cua level.
 	Camera->PostProcessBlendWeight = 1.f;
-	Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
-	Camera->PostProcessSettings.DepthOfFieldFstop = FocusFStop;
-	Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
-	Camera->PostProcessSettings.DepthOfFieldFocalDistance = FocusDistance;
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = false;
+	Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = false;
 
 	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(Camera);
@@ -171,6 +170,12 @@ void ATokyoCharacter::BuildInput()
 
 	WeatherAction = NewAction(EInputActionValueType::Boolean);
 	MapKey(WeatherAction, EKeys::R);
+
+	TimePresetAction = NewAction(EInputActionValueType::Boolean);
+	MapKey(TimePresetAction, EKeys::N);
+
+	GraphicsAction = NewAction(EInputActionValueType::Boolean);
+	MapKey(GraphicsAction, EKeys::G);
 }
 
 void ATokyoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -204,6 +209,8 @@ void ATokyoCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	Input->BindAction(CancelAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnCancel);
 	Input->BindAction(HourAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnSkipHour);
 	Input->BindAction(WeatherAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnWeather);
+	Input->BindAction(TimePresetAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnTimePreset);
+	Input->BindAction(GraphicsAction, ETriggerEvent::Started, this, &ATokyoCharacter::OnGraphics);
 }
 
 void ATokyoCharacter::PawnClientRestart()
@@ -368,6 +375,14 @@ void ATokyoCharacter::OnPhoto()
 	ATokyoPlayerController* PC = TokyoPC();
 	if (PC && !PC->IsModal())
 	{
+		if (bPhotoDepthOfField)
+		{
+			// Lay net ngay trong khung hinh nay: anh chup duoc ghi o cuoi khung hinh ke tiep duoc ve.
+			FocusTarget = TraceFocusDistance();
+			FocusDistance = FocusTarget;
+			PhotoDofTime = 0.35f;
+			ApplyDepthOfField(true, PhotoFStop);
+		}
 		PC->TakePhoto();
 	}
 }
@@ -516,6 +531,37 @@ void ATokyoCharacter::OnWeather()
 	}
 }
 
+void ATokyoCharacter::OnTimePreset()
+{
+	ATokyoPlayerController* PC = TokyoPC();
+	if (PC && PC->IsModal())
+	{
+		return;
+	}
+	if (ATokyoDayNight* DN = ATokyoDayNight::Get(this))
+	{
+		const FString Name = DN->CyclePreset();
+		if (PC)
+		{
+			PC->Toast(FString::Printf(TEXT("Thời điểm: %s (%s)"), *Name, *DN->GetClockText()), FLinearColor(0.6f, 0.85f, 1.f));
+		}
+	}
+}
+
+void ATokyoCharacter::OnGraphics()
+{
+	ATokyoPlayerController* PC = TokyoPC();
+	if (PC && PC->IsModal())
+	{
+		return;
+	}
+	const int32 Level = TokyoGraphics::CycleLevel(GetWorld());
+	if (PC)
+	{
+		PC->Toast(FString::Printf(TEXT("Đồ họa: %s"), *TokyoGraphics::LevelName(Level)), FLinearColor(0.6f, 0.85f, 1.f));
+	}
+}
+
 // ------------------------------------------------------------------ tick
 
 void ATokyoCharacter::Tick(float DeltaSeconds)
@@ -558,29 +604,48 @@ void ATokyoCharacter::UpdateCameraFeel(float DeltaSeconds)
 	Camera->ClearAdditiveOffset();
 	Camera->AddAdditiveOffset(FTransform(FRotator(PitchBob + ShakePitch, ShakeYaw, Roll), FVector(0.f, Lateral, Vertical + Breath)), 0.f);
 
-	// Lay net tu dong: do khoang cach toi vat o tam man hinh, chuyen net muot.
+	// Do sau truong anh: giu trong khung hinh chup anh, hoac lien tuc neu bAutoFocus.
+	if (PhotoDofTime > 0.f)
+	{
+		PhotoDofTime -= DeltaSeconds;
+		ApplyDepthOfField(true, PhotoFStop);
+		return;
+	}
 	if (!bAutoFocus)
 	{
-		Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = false;
-		Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = false;
+		ApplyDepthOfField(false, FocusFStop);
 		return;
 	}
 	FocusTimer -= DeltaSeconds;
 	if (FocusTimer <= 0.f)
 	{
 		FocusTimer = 0.1f;
-		const FVector Start = Camera->GetComponentLocation();
-		const FVector End = Start + Camera->GetForwardVector() * 8000.f;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(TokyoAutoFocus), false, this);
-		FHitResult Hit;
-		FocusTarget = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)
-			? FMath::Max(static_cast<float>(Hit.Distance), 30.f) : 8000.f;
+		FocusTarget = TraceFocusDistance();
 	}
 	FocusDistance = FMath::FInterpTo(FocusDistance, FocusTarget, DeltaSeconds, 5.f);
-	Camera->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
-	Camera->PostProcessSettings.DepthOfFieldFstop = FocusFStop;
-	Camera->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
-	Camera->PostProcessSettings.DepthOfFieldFocalDistance = FocusDistance;
+	ApplyDepthOfField(true, FocusFStop);
+}
+
+float ATokyoCharacter::TraceFocusDistance() const
+{
+	const FVector Start = Camera->GetComponentLocation();
+	const FVector End = Start + Camera->GetForwardVector() * 8000.f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TokyoAutoFocus), false, this);
+	FHitResult Hit;
+	return GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)
+		? FMath::Max(static_cast<float>(Hit.Distance), 30.f) : 8000.f;
+}
+
+void ATokyoCharacter::ApplyDepthOfField(bool bOn, float FStop)
+{
+	FPostProcessSettings& St = Camera->PostProcessSettings;
+	St.bOverride_DepthOfFieldFstop = bOn;
+	St.bOverride_DepthOfFieldFocalDistance = bOn;
+	if (bOn)
+	{
+		St.DepthOfFieldFstop = FStop;
+		St.DepthOfFieldFocalDistance = FocusDistance;
+	}
 }
 
 void ATokyoCharacter::UpdateFocus()
