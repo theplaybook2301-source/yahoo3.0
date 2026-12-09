@@ -61,7 +61,8 @@ Unreal/TokyoTrip/
 3. **(Nên làm) Thêm xe.** Content Browser → *Add* → *Add Feature or Content Pack* → chọn gói **Vehicle** (Blueprint) → *Add to Project*.
    Script ở bước 4 tự tìm `SKM_SportsCar` và `ABP_SportsCar`. Không có gói này thì game vẫn chạy, chỉ là không có xe.
 4. **Dựng bản đồ.** Chọn *Tools* → *Execute Python Script…* → chọn `Content/Python/tokyo_import.py`.
-   (Hoặc gõ `py "Content/Python/tokyo_import.py" --reimport` trong Output Log, ở chế độ Python.
+   (Hoặc mở *Window* → *Output Log*, để ô lệnh ở chế độ **Cmd** (mặc định) và gõ `py tokyo_import.py --reimport`.
+   Unreal tự tìm file trong `Content/Python`. Đừng chuyển ô lệnh sang chế độ *Python*: ở đó lệnh `py` không chạy.
    Nếu bạn đã dựng bản đồ từ bản cũ, **bắt buộc dùng `--reimport`** để nhập lại các ô có đồ vật phố mới.)
    Script làm các việc sau:
    - nhập 39 texture vào `/Game/Tokyo/Textures` (đúng kiểu sRGB/normal/mask);

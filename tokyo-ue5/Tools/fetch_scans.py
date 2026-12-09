@@ -26,7 +26,7 @@ nay de dat ti le UV dung kich thuoc that.
 Chay:  python fetch_scans.py                 (can numpy, Pillow; mang toi api.polyhaven.com va dl.polyhaven.org)
        python fetch_scans.py --res 4k        (net hon, nang hon: 4k ~ 4 lan dung luong)
        python fetch_scans.py --only asphalt,bark
-Sau do: py "Content/Python/tokyo_import.py" --reimport trong Unreal (xem README).
+Sau do trong Unreal: Output Log, o lenh de che do Cmd, go  py tokyo_import.py --reimport  (xem README).
 Quay ve ban sinh bang code: python make_textures.py --procedural
 """
 import argparse

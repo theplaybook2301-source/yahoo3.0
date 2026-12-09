@@ -19,7 +19,8 @@ Viec script lam:
      TokyoDayNight (gio hoang hon, thoi tiet), mat troi, khi quyen, suong mu the tich, may, Post Process.
 
 Cach chay (sau khi da build C++ va mo duoc du an):
-  - Output Log, o lenh chuyen sang "Python":  py "Content/Python/tokyo_import.py" --reimport
+  - Output Log, o lenh de che do "Cmd" (mac dinh):  py tokyo_import.py --reimport
+    (Unreal tim file trong Content/Python; o che do "Python" lenh py khong chay)
   - Hoac: Tools > Execute Python Script... > chon file nay
 
 Tuy chon (them sau ten file khi chay bang 'py'):
