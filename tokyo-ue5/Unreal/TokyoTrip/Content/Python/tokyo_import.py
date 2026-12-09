@@ -392,6 +392,19 @@ class MatBuilder:
             return (n, "")
         return self.cached("tangent", make)
 
+    def bitangent_ws(self):
+        """Huong truc V cua khong gian tiep tuyen trong the gioi (biet "len" o UV la +V hay -V)."""
+        def make():
+            c = self.node(unreal.MaterialExpressionConstant3Vector)
+            c.set_editor_property("constant", unreal.LinearColor(0.0, 1.0, 0.0, 1.0))
+            n = self.node(unreal.MaterialExpressionTransform)
+            n.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT)
+            n.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+            if not _connect(c, [""], n, ["", "Input"]):
+                raise RuntimeError(f"{self.name}: khong noi duoc node Transform")
+            return (n, "")
+        return self.cached("bitangent", make)
+
     def tex(self, name, uv=None):
         """TextureSample chuan; uv = (node, output) hoac None (UV0)."""
         kind = TEXTURES[name]
@@ -587,6 +600,29 @@ struct TKLib
         spec = lerp(spec, 0.25, p);
         n = normalize(lerp(n, normalize(float3(ripple, 1.0)), p));
     }
+    // Vet xuoc mat kim loai son: moi o luoi (hai co: 4 va 11 o / m) co the co mot vet thang ngan, huong ngau
+    // nhien. p = toa do met tren be mat, w = kich thuoc diem anh (m): o xa vet xuoc mo dan ve 0 (khong rang cua).
+    float Scratches(float2 p, float w)
+    {
+        float acc = 0.0;
+        [unroll] for (int k = 0; k < 2; k++)
+        {
+            float cells = k == 0 ? 4.0 : 11.0;
+            float2 q = p * cells + k * 17.3;
+            float2 c = floor(q);
+            float2 f = q - c;
+            float2 r = H22(c + k * 7.0);
+            float ang = r.x * 3.14159;
+            float2 d = float2(cos(ang), sin(ang));
+            float2 o = f - (0.3 + 0.4 * H22(c + 3.1));
+            float along = dot(o, d);
+            float across = abs(o.x * d.y - o.y * d.x);
+            float len = 0.15 + 0.3 * r.y;
+            float m = saturate(1.0 - across / 0.012) * step(abs(along), len) * step(0.55, H12(c + 9.7));
+            acc = max(acc, m * saturate(1.0 - w * cells / 0.05));
+        }
+        return acc;
+    }
 };
 TKLib tk;
 """
@@ -612,6 +648,10 @@ def make_paint(mpc, tx):
 # ---- Mat tien -----------------------------------------------------------------------------
 # UV0 = (met theo chu vi, -do cao), UV1 = (kieu 0..7, cua hang 0/1), UV2 = (do cao mai, do cao chan), VC.r = so ngau nhien
 # Kieu: 0 nha rieng, 1 chung cu, 2 nha pho, 3 van phong, 4 thap kinh, 5 den chua, 6 nha ga, 7 trung tam mua sam.
+# Kinh: moi toa mot loai (trong low-e, phan quang xanh, dong/xam, guong bac, kinh thuong), phan xa kieu kim loai
+# voi F0 cua lop phu. Kinh nam lui vao tuong (do sau theo kieu nha) nen nhin xien thay ma cua. Noi that (interior
+# mapping) chi tinh o diem anh kinh du gan; ty le phong bat den doi theo gio. Khung cua hinh hoc that (mullion,
+# khung, bau cua) do ATokyoFacadeDetail dat bang instance, khop luoi cua so nay (build_tiles.py tinh cung cong thuc).
 FACADE = LIB + r"""
 float h = abs(UV.y);
 float u = UV.x;
@@ -626,6 +666,8 @@ float r3 = frac(seedV * 13.7);
 float dist = length(Pc) * 0.01;
 float ndv = saturate(abs(dot(Nw, Vw)));
 float fw = max(dist * PixelAngle / max(ndv, 0.25), 1e-4);
+// Huong "len" cua the gioi trong khong gian tiep tuyen (dau cua truc V tuy cach nhap UV)
+float sY = Bw.z >= 0.0 ? 1.0 : -1.0;
 
 float3 colA[8] = { float3(0.56, 0.53, 0.47), float3(0.62, 0.58, 0.50), float3(0.36, 0.29, 0.22), float3(0.42, 0.43, 0.45),
                    float3(0.16, 0.18, 0.20), float3(0.45, 0.07, 0.03), float3(0.47, 0.47, 0.46), float3(0.58, 0.56, 0.52) };
@@ -639,8 +681,12 @@ float floorT[8]   = { 2.9, 2.95, 3.0, 3.8, 3.9, 4.0, 5.0, 4.6 };
 float roomWT[8]   = { 1.0, 1.0, 1.0, 3.0, 4.0, 1.0, 2.0, 2.0 };
 float roomDT[8]   = { 3.5, 4.5, 4.0, 7.0, 9.0, 4.0, 8.0, 9.0 };
 float wallKT[8]   = { 0.0, 1.0, 1.0, 2.0, 2.0, 0.0, 2.0, 2.0 };
-float coolT[8]    = { 0.10, 0.15, 0.30, 0.85, 0.90, 0.0, 0.90, 0.80 };
-float litT[8]     = { 0.9, 0.9, 1.0, 1.25, 1.3, 0.0, 1.2, 1.2 };
+// Ti le phong dung den trang/lanh (nha o Nhat dung nhieu den LED trang), ti le phong bat den ban ngay / ban dem
+float coolT[8]    = { 0.35, 0.45, 0.40, 0.90, 0.92, 0.0, 0.92, 0.85 };
+float litDayT[8]  = { 0.10, 0.12, 0.15, 0.85, 0.88, 0.0, 0.95, 0.92 };
+float litNightT[8] = { 0.60, 0.65, 0.70, 0.55, 0.50, 0.0, 0.90, 0.80 };
+// Do sau kinh lui vao trong mat tuong (m)
+float recessT[8]  = { 0.14, 0.12, 0.14, 0.10, 0.03, 0.0, 0.10, 0.10 };
 bool office = (si == 3 || si == 4 || si == 6 || si == 7);
 
 // ---- tuong: gach men / tam op / vua phun
@@ -686,12 +732,15 @@ float keepW = (si <= 2) ? step(0.12, frac(wr * 7.7)) : 1.0;
 float winGate = step(0.01, hw) * step(floorBase + zHi * curFH, roofZ - 0.3) * step(baseZ + 0.3, floorBase + zLo * curFH)
               * keepW * (1.0 - isShopFloor);
 float frameW = 0.06;
+// lo cua o mat tuong (gom ca khung)
 float winOuter = tk.Pulse(xw, 0.5 - hw, 0.5 + hw, wx) * tk.Pulse(lvF, zLo, zHi, wy) * winGate;
-float hwIn = max(hw - frameW / sp, 0.0);
-float glassW = tk.Pulse(xw, 0.5 - hwIn, 0.5 + hwIn, wx) * tk.Pulse(lvF, zLo + frameW / curFH, zHi - frameW / curFH, wy) * winGate;
-float muntin = (si <= 2) ? tk.Pulse(xw, 0.5 - 0.4 * frameW / sp, 0.5 + 0.4 * frameW / sp, wx) : 0.0;
-glassW *= 1.0 - muntin;
-float frameM = saturate(winOuter - glassW);
+
+// ---- vet nuoc mua chay xuong tu bau cua so (vet ban doc duoi moi cua so)
+float wBot = floorBase + zLo * curFH;
+float underW = winGate * step(h, wBot) * exp(-max(wBot - h, 0.0) / 1.1) * tk.Pulse(xw, 0.5 - hw * 0.9, 0.5 + hw * 0.9, wx);
+float streak = saturate(Grime.r * 1.6) * underW * (0.35 + 0.65 * r2);
+wall *= lerp(1.0, 0.62, streak);
+wallR = saturate(wallR + 0.08 * streak);
 
 // ---- mat tien cua hang tang tret
 float sy = h / g0;
@@ -705,129 +754,189 @@ float shopMull = isShopFloor * shopV * mull * (1.0 - shut);
 float fascia = isShopFloor * tk.Pulse(sy, 0.78, 0.999, swy);
 float fasciaLed = isShopFloor * tk.Pulse(sy, 0.775, 0.79, swy) * (1.0 - shut);
 
-// ---- noi that gia lap (interior mapping): tia nhin di vao hop phong sau kinh
+// ---- huong nhin trong khong gian mat tuong: x doc tuong, y len, z ra ngoai (tia nhin vao tuong co z am)
 float3 Tt = Tw - Nw * dot(Tw, Nw);
 Tt = Tt / max(length(Tt), 1e-4);
 float3 rdW = -Vw;
 float3 rd = float3(dot(rdW, Tt), rdW.z, dot(rdW, Nw));
 rd.z = min(rd.z, -0.03);
+
+// ---- do sau cua so: kinh nam lui vao trong tuong; nhin xien thay ma cua (ban le) che mot phan kinh
+float recessD = recessT[si];
+float2 pOff = clamp(rd.xy * (recessD / max(-rd.z, 0.05)), -1.5, 1.5);
+float2 wC = float2((colI + 0.5) * sp, floorBase + 0.5 * (zLo + zHi) * curFH);
+float2 wH = float2(hw * sp, 0.5 * (zHi - zLo) * curFH);
+float2 q1 = float2(u, h) - wC + pOff;
+float2 inR2 = saturate((wH - abs(q1)) / fw + 0.5);
+float inRecess = inR2.x * inR2.y * winOuter;
+float2 wHin = max(wH - frameW, 0.0);
+float2 inG2 = saturate((wHin - abs(q1)) / fw + 0.5);
+float glassR = inG2.x * inG2.y;
+float muntin = (si <= 2) ? saturate((0.4 * frameW - abs(q1.x)) / fw + 0.5) : 0.0;
+float glassW = glassR * (1.0 - muntin) * inRecess;
+float frameM = saturate(inRecess - glassW);
+float reveal = saturate(winOuter - inRecess);
+float2 over = max(abs(q1) - wH, 0.0);
+float3 revealN = over.x >= over.y ? normalize(float3(-sign(q1.x), 0.0, 0.35)) : normalize(float3(0.0, -sign(q1.y) * sY, 0.35));
+
+// ---- phong sau kinh: kich thuoc, den (tinh truoc de dung ca o gan lan o xa)
 bool shopRoom = isShopFloor > 0.5;
 float RW = shopRoom ? 7.0 : sp * roomWT[si];
 float RH = curFH;
 float RD = shopRoom ? 9.0 : roomDT[si];
-float roomI = floor(u / RW);
-float rx = u - roomI * RW;
-float ry = h - floorBase;
+float u2 = u + pOff.x;
+float h2 = h + pOff.y;
+float roomI = floor(u2 / RW);
 float roomId = roomI * 1.37 + lv * 131.0 + seedV * 977.0;
 float rr = tk.H12(float2(roomId, seedV * 13.1));
 float rr2 = tk.H12(float2(roomId * 1.7, 3.3));
 float rr3 = tk.H12(float2(roomId, 7.9));
-float tx = rd.x >= 0.0 ? (RW - rx) / max(rd.x, 1e-4) : rx / max(-rd.x, 1e-4);
-float ty = rd.y >= 0.0 ? (RH - ry) / max(rd.y, 1e-4) : ry / max(-rd.y, 1e-4);
-float tz = RD / max(-rd.z, 1e-4);
-float t = min(tx, min(ty, tz));
-float3 hp = float3(rx, ry, 0.0) + rd * t;
-float isBack = step(tz, t + 1e-4);
-float isSide = (1.0 - isBack) * step(tx, t + 1e-4);
-float isFlat = saturate(1.0 - isBack - isSide);
-float isCeil = isFlat * step(0.0, rd.y);
-float isFloor = isFlat - isCeil;
-float3 wallIn;
-float3 floorIn;
-float3 ceilIn;
-if (shopRoom)
+float litChance = saturate(lerp(litDayT[si], litNightT[si], Night) * LitFraction / 0.6);
+float isLit = shopRoom ? (1.0 - shut) : step(rr, litChance);
+float3 lampWarm = float3(1.0, 0.74, 0.48);
+float3 lampNeutral = float3(1.0, 0.94, 0.86);
+float3 lampCool = float3(0.86, 0.93, 1.0);
+float3 lampC = shopRoom ? float3(1.0, 0.96, 0.90) : (rr2 < coolT[si] ? lerp(lampNeutral, lampCool, step(0.5, rr3)) : lampWarm);
+float roomGain = shopRoom ? 1.0 : lerp(0.55, 1.25, frac(rr3 * 3.7));
+float glowK = (shopRoom ? ShopGlow : WindowGlow) * roomGain;
+float3 dayL = DayInterior * (1.0 - Night) * float3(0.8, 0.85, 0.95);
+float3 avgAlb = shopRoom ? float3(0.50, 0.50, 0.49) : (office ? float3(0.36, 0.36, 0.37) : float3(0.42, 0.38, 0.33));
+float3 avgIn = avgAlb * (isLit * lampC * glowK * (shopRoom ? 1.4 : 1.0) + dayL * 0.45);
+
+float gm = saturate(glassW + shopGlass);
+float3 interior = avgIn;
+// Noi that chi tinh o diem anh la kinh va du gan; xa hon dung mau trung binh cua phong (nhe GPU, ca Lumen hit lighting)
+[branch] if (gm > 0.001 && fw < 0.17)
 {
-    wallIn = float3(0.75, 0.74, 0.72); floorIn = float3(0.55, 0.55, 0.53); ceilIn = float3(0.80, 0.80, 0.80);
-}
-else if (office)
-{
-    wallIn = lerp(float3(0.62, 0.62, 0.60), float3(0.50, 0.52, 0.55), rr2);
-    floorIn = lerp(float3(0.08, 0.085, 0.09), float3(0.15, 0.15, 0.16), rr3);
-    ceilIn = float3(0.72, 0.72, 0.72);
-}
-else
-{
-    wallIn = lerp(float3(0.66, 0.60, 0.52), float3(0.55, 0.60, 0.62), step(0.7, rr2));
-    floorIn = rr3 > 0.6 ? float3(0.36, 0.32, 0.17) : float3(0.24, 0.14, 0.07);
-    ceilIn = float3(0.70, 0.68, 0.64);
-}
-float3 ic = wallIn * (isBack + isSide) + floorIn * isFloor + ceilIn * isCeil;
-float2 wuv = isBack > 0.5 ? hp.xy : float2(-hp.z, hp.y);
-if (shopRoom)
-{
-    float shelf = step(hp.y, 2.0) * (isBack + isSide);
-    float row = floor(hp.y / 0.45);
-    float3 prod = tk.Hue(tk.H12(float2(floor(wuv.x / 0.22), row) + roomId)) * 0.6 + 0.15;
-    float lip = step(frac(hp.y / 0.45), 0.12);
-    ic = lerp(ic, lerp(prod, float3(0.85, 0.85, 0.85), lip), shelf);
-}
-else
-{
-    float pic = isBack * step(0.25 * RW, hp.x) * step(hp.x, 0.5 * RW) * step(1.2, hp.y) * step(hp.y, 1.75) * step(0.4, rr3);
-    ic = lerp(ic, tk.Hue(rr3 * 3.0) * 0.35 + 0.05, pic);
-    float door = isBack * step(0.78 * RW, hp.x) * step(hp.x, 0.92 * RW) * step(hp.y, 2.05);
-    ic = lerp(ic, office ? float3(0.25, 0.25, 0.27) : float3(0.30, 0.20, 0.12), door);
-}
-// ban ghe / ke hang o giua phong (che bot tuong sau, tao chieu sau)
-float zf = RD * (office ? 0.45 : 0.6);
-float tf = zf / max(-rd.z, 1e-4);
-float3 fp = float3(rx, ry, 0.0) + rd * tf;
-float fH = office ? 1.15 : (shopRoom ? 1.0 : 0.5 + 1.2 * rr3);
-float fMask = step(tf, t) * step(0.0, fp.x) * step(fp.x, RW) * step(fp.y, fH) * step(0.0, fp.y);
-fMask *= shopRoom ? step(0.2, frac(fp.x / 2.2)) : (office ? step(0.15, frac(fp.x / 1.6)) : step(abs(fp.x / RW - (0.3 + 0.4 * rr)), 0.25));
-float3 furn = office ? float3(0.12, 0.12, 0.13) : (shopRoom ? float3(0.70, 0.70, 0.68) : float3(0.18, 0.12, 0.08));
-ic = lerp(ic, furn, fMask);
-float3 hpF = lerp(hp, fp, fMask);
-// den trong phong
-float litChance = saturate(LitFraction * litT[si]);
-float isLit = shopRoom ? 1.0 : step(rr, litChance);
-float3 lampC = shopRoom ? float3(1.0, 0.97, 0.92) : lerp(float3(1.0, 0.72, 0.45), float3(0.86, 0.93, 1.0), step(rr2, coolT[si]));
-float glowK = shopRoom ? ShopGlow : WindowGlow;
-float shadeIn = lerp(0.45, 1.0, saturate(hpF.y / RH)) * exp(-0.08 * (-hpF.z));
-float fix = 0.0;
-if (isCeil * (1.0 - fMask) > 0.5)
-{
-    if (office || shopRoom)
+    float rx = u2 - roomI * RW;
+    float ry = h2 - floorBase;
+    float tx = rd.x >= 0.0 ? (RW - rx) / max(rd.x, 1e-4) : rx / max(-rd.x, 1e-4);
+    float ty = rd.y >= 0.0 ? (RH - ry) / max(rd.y, 1e-4) : ry / max(-rd.y, 1e-4);
+    float tz = RD / max(-rd.z, 1e-4);
+    float t = min(tx, min(ty, tz));
+    float3 hp = float3(rx, ry, 0.0) + rd * t;
+    float isBack = step(tz, t + 1e-4);
+    float isSide = (1.0 - isBack) * step(tx, t + 1e-4);
+    float isFlat = saturate(1.0 - isBack - isSide);
+    float isCeil = isFlat * step(0.0, rd.y);
+    float isFloor = isFlat - isCeil;
+    float3 wallIn;
+    float3 floorIn;
+    float3 ceilIn;
+    if (shopRoom)
     {
-        fix = tk.Pulse(hp.x / 1.8, 0.2, 0.8, 0.02) * tk.Pulse(-hp.z / 1.8, 0.35, 0.65, 0.02);
+        wallIn = float3(0.72, 0.71, 0.69); floorIn = float3(0.52, 0.52, 0.50); ceilIn = float3(0.80, 0.80, 0.80);
+    }
+    else if (office)
+    {
+        wallIn = lerp(float3(0.62, 0.62, 0.60), float3(0.50, 0.52, 0.55), rr2);
+        floorIn = lerp(float3(0.08, 0.085, 0.09), float3(0.15, 0.15, 0.16), rr3);
+        ceilIn = float3(0.72, 0.72, 0.72);
     }
     else
     {
-        fix = step(length(float2(hp.x - RW * 0.5, -hp.z - RD * 0.5)), 0.22);
+        wallIn = lerp(float3(0.66, 0.60, 0.52), float3(0.55, 0.60, 0.62), step(0.7, rr2));
+        floorIn = rr3 > 0.6 ? float3(0.36, 0.32, 0.17) : float3(0.24, 0.14, 0.07);
+        ceilIn = float3(0.70, 0.68, 0.64);
     }
+    float3 ic = wallIn * (isBack + isSide) + floorIn * isFloor + ceilIn * isCeil;
+    float2 wuv = isBack > 0.5 ? hp.xy : float2(-hp.z, hp.y);
+    if (shopRoom)
+    {
+        // ke hang: mau hang hoa diu (bao bi that phan lon trang, xam, mau nhat), khong phai o mau sac so
+        float shelf = step(hp.y, 2.0) * (isBack + isSide);
+        float row = floor(hp.y / 0.45);
+        float pr = tk.H12(float2(floor(wuv.x / 0.22), row) + roomId);
+        float3 prod = lerp(float3(0.55, 0.54, 0.52) * (0.6 + 0.6 * frac(pr * 5.1)), tk.Hue(pr) * 0.5 + 0.2, 0.35);
+        float lip = step(frac(hp.y / 0.45), 0.12);
+        ic = lerp(ic, lerp(prod, float3(0.82, 0.82, 0.82), lip), shelf);
+    }
+    else
+    {
+        float pic = isBack * step(0.25 * RW, hp.x) * step(hp.x, 0.5 * RW) * step(1.2, hp.y) * step(hp.y, 1.75) * step(0.4, rr3);
+        ic = lerp(ic, lerp(float3(0.3, 0.3, 0.3), tk.Hue(rr3 * 3.0), 0.4) * 0.5 + 0.05, pic);
+        float door = isBack * step(0.78 * RW, hp.x) * step(hp.x, 0.92 * RW) * step(hp.y, 2.05);
+        ic = lerp(ic, office ? float3(0.25, 0.25, 0.27) : float3(0.30, 0.20, 0.12), door);
+    }
+    // ban ghe / ke hang o giua phong (che bot tuong sau, tao chieu sau)
+    float zf = RD * (office ? 0.45 : 0.6);
+    float tf = zf / max(-rd.z, 1e-4);
+    float3 fp = float3(rx, ry, 0.0) + rd * tf;
+    float fH = office ? 1.15 : (shopRoom ? 1.0 : 0.5 + 1.2 * rr3);
+    float fMask = step(tf, t) * step(0.0, fp.x) * step(fp.x, RW) * step(fp.y, fH) * step(0.0, fp.y);
+    fMask *= shopRoom ? step(0.2, frac(fp.x / 2.2)) : (office ? step(0.15, frac(fp.x / 1.6)) : step(abs(fp.x / RW - (0.3 + 0.4 * rr)), 0.25));
+    float3 furn = office ? float3(0.12, 0.12, 0.13) : (shopRoom ? float3(0.68, 0.68, 0.66) : float3(0.18, 0.12, 0.08));
+    ic = lerp(ic, furn, fMask);
+    float3 hpF = lerp(hp, fp, fMask);
+    // den trong phong: tam den tran (van phong, cua hang) hoac den tron (nha o), sang ro ca ban ngay
+    float shadeIn = lerp(0.45, 1.0, saturate(hpF.y / RH)) * exp(-0.08 * (-hpF.z));
+    float fix = 0.0;
+    if (isCeil * (1.0 - fMask) > 0.5)
+    {
+        if (office || shopRoom)
+        {
+            fix = tk.Pulse(hp.x / 1.8, 0.2, 0.8, 0.02) * tk.Pulse(-hp.z / 1.8, 0.35, 0.65, 0.02);
+        }
+        else
+        {
+            fix = step(length(float2(hp.x - RW * 0.5, -hp.z - RD * 0.5)), 0.22);
+        }
+    }
+    // anh sang ban ngay vao phong giam nhanh theo chieu sau
+    float3 dayIn = dayL * exp(-0.22 * (-hpF.z));
+    float3 full = ic * shadeIn * (isLit * lampC * glowK + dayIn) + fix * isLit * lampC * glowK * 18.0;
+    float tv = (1.0 - isLit) * (office ? 0.0 : step(0.86, rr2)) * (1.0 - fMask);
+    full += tv * float3(0.35, 0.45, 0.9) * WindowGlow * 0.12 * (0.6 + 0.4 * sin(TimeS * 11.0 + roomId)) * Night;
+    // rem cua (nha o), rem la sach (mot phan van phong, keo xuong vua phai)
+    if (!shopRoom)
+    {
+        float wv = saturate((ry - zLo * RH) / max((zHi - zLo) * RH, 0.1));
+        float blindF = office ? step(0.7, rr3) * (0.15 + 0.45 * frac(rr3 * 5.3)) : 0.0;
+        float blind = step(1.0 - blindF, wv) * step(0.001, blindF);
+        float slats = 0.7 + 0.3 * tk.Pulse(ry / 0.05, 0.0, 0.7, fw / 0.05);
+        float across = saturate((q1.x + wH.x) / max(2.0 * wH.x, 0.01));
+        float curtain = office ? 0.0 : step((0.15 + 0.7 * rr3) * 0.5, abs(across - 0.5));
+        float lace = office ? 0.0 : step(0.5, frac(rr3 * 7.1)) * 0.55;
+        float3 curtC = lerp(float3(0.72, 0.68, 0.60), lerp(float3(0.5, 0.5, 0.5), tk.Hue(rr2 * 2.0), 0.35) * 0.5 + 0.2, step(0.6, rr));
+        float cover = saturate(blind + curtain);
+        float3 coverC = blind > 0.5 ? float3(0.50, 0.50, 0.48) * slats : curtC;
+        float3 coverLight = isLit * lampC * glowK * 0.55 + dayL * 0.6;
+        full = lerp(full, coverC * coverLight, cover);
+        full = lerp(full, curtC * coverLight, lace * (1.0 - cover));
+    }
+    interior = lerp(full, avgIn, saturate((fw - 0.04) * 8.0));
 }
-float3 dayL = DayInterior * (1.0 - Night) * float3(0.8, 0.85, 0.95);
-float3 interior = ic * shadeIn * (isLit * lampC * glowK + dayL) + fix * isLit * lampC * glowK * 3.0;
-float tv = (1.0 - isLit) * (office ? 0.0 : step(0.86, rr2)) * (1.0 - fMask);
-interior += tv * float3(0.35, 0.45, 0.9) * WindowGlow * 0.12 * (0.6 + 0.4 * sin(TimeS * 11.0 + roomId)) * Night;
-// rem cua (nha o), rem la sach (van phong)
-if (!shopRoom)
-{
-    float wv = saturate((ry - zLo * RH) / max((zHi - zLo) * RH, 0.1));
-    float blindF = office ? step(0.5, rr3) * (0.2 + 0.7 * frac(rr3 * 5.3)) : 0.0;
-    float blind = step(1.0 - blindF, wv) * step(0.001, blindF);
-    float slats = 0.75 + 0.25 * tk.Pulse(ry / 0.05, 0.0, 0.7, fw / 0.05);
-    float across = saturate((frac(xw) - (0.5 - hw)) / max(2.0 * hw, 0.01));
-    float curtain = office ? 0.0 : step((0.15 + 0.7 * rr3) * 0.5, abs(across - 0.5));
-    float lace = office ? 0.0 : step(0.5, frac(rr3 * 7.1)) * 0.55;
-    float3 curtC = lerp(float3(0.75, 0.70, 0.60), tk.Hue(rr2 * 2.0) * 0.4 + 0.25, step(0.6, rr));
-    float cover = saturate(blind + curtain);
-    float3 coverC = blind > 0.5 ? float3(0.62, 0.62, 0.60) * slats : curtC;
-    float3 coverLight = isLit * lampC * glowK * 0.55 + dayL * 0.9;
-    interior = lerp(interior, coverC * coverLight, cover);
-    interior = lerp(interior, curtC * coverLight, lace * (1.0 - cover));
-}
-float3 avgIn = (shopRoom ? float3(0.60, 0.60, 0.58) : (office ? float3(0.38, 0.38, 0.38) : float3(0.45, 0.40, 0.33)))
-             * (isLit * lampC * glowK * (shopRoom ? 1.4 : 0.9) + dayL * 0.7);
-interior = lerp(interior, avgIn, saturate((fw - 0.04) * 8.0));
 
-// ---- kinh: phan chieu bau troi/pho (Lumen), noi that hien qua theo Fresnel
-float F = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-float trans = (si == 4) ? 0.4 : (office ? 0.6 : 0.8);
-float3 gTint = (si == 4) ? float3(0.72, 0.86, 0.90) : float3(0.93, 0.97, 0.96);
-float gm = saturate(glassW + shopGlass);
-float2 tilt = (tk.H22(float2(shopRoom ? floor(u / 2.4) : colI, lv) + seedV * 9.1) - 0.5) * 0.035;
-float3 em = interior * gTint * trans * (1.0 - F) * gm;
+// ---- kinh theo toa: 0 trong low-e, 1 phan quang xanh, 2 dong/xam, 3 guong bac, 4 kinh thuong (nha o)
+float gr = frac(seedV * 5.77 + 0.13);
+int gType = 4;
+if (si == 4)
+{
+    gType = gr < 0.35 ? 1 : (gr < 0.6 ? 3 : (gr < 0.8 ? 2 : 0));
+}
+else if (si == 3 || si == 7)
+{
+    gType = gr < 0.55 ? 0 : (gr < 0.8 ? 2 : 1);
+}
+else if (si == 6)
+{
+    gType = 0;
+}
+float3 gF0T[5] = { float3(0.050, 0.055, 0.055), float3(0.13, 0.18, 0.24), float3(0.090, 0.075, 0.060),
+                   float3(0.30, 0.31, 0.32), float3(0.045, 0.050, 0.047) };
+float gTransT[5] = { 0.70, 0.30, 0.38, 0.12, 0.85 };
+float3 gTintT[5] = { float3(0.90, 0.96, 0.95), float3(0.70, 0.84, 0.92), float3(0.85, 0.78, 0.70),
+                     float3(0.80, 0.82, 0.84), float3(0.93, 0.98, 0.95) };
+float shopW = saturate(shopGlass / max(gm, 1e-4));
+float3 gF0 = lerp(gF0T[gType], gF0T[4], shopW);
+float gTrans = lerp(gTransT[gType], 0.88, shopW);
+float3 gTint = lerp(gTintT[gType], float3(0.95, 0.98, 0.96), shopW);
+float gF0L = tk.Luma(gF0);
+float F = gF0L + (1.0 - gF0L) * pow(1.0 - ndv, 5.0);
+float2 paneR = tk.H22(float2(shopRoom ? floor(u / 2.4) : colI, lv) + seedV * 9.1);
+float tiltK = (gType == 1 || gType == 3) ? 0.05 : 0.03;
+float2 tilt = (paneR - 0.5) * tiltK;
+float3 em = interior * gTint * gTrans * (1.0 - F) * gm;
 em += fasciaLed * float3(1.0, 0.96, 0.90) * ShopGlow * 0.8;
 
 float3 base = wall;
@@ -836,7 +945,14 @@ float metal = 0.0;
 float spec = 0.5;
 float3 n = wN;
 float ao = wallAO;
-float3 frameC = office ? float3(0.06, 0.06, 0.065) : float3(0.55, 0.56, 0.57);
+// ma cua (ban le): cung vat lieu tuong, trong bong nen toi hon
+base = lerp(base, tint * bright * 0.75, reveal);
+rough = lerp(rough, saturate(wallR + 0.05), reveal);
+n = normalize(lerp(n, revealN, reveal));
+ao = lerp(ao, 0.6, reveal);
+// khung nhom: van phong den hoac bac theo toa, nha o bac hoac nau dong
+float3 frameC = office ? (r3 > 0.45 ? float3(0.06, 0.06, 0.065) : float3(0.56, 0.57, 0.58))
+                       : (r3 > 0.6 ? float3(0.16, 0.12, 0.09) : float3(0.55, 0.56, 0.57));
 float fm = saturate(frameM + shopMull);
 base = lerp(base, frameC, fm);
 rough = lerp(rough, 0.35, fm);
@@ -852,9 +968,11 @@ n = normalize(lerp(n, shN, shopShutter));
 base = lerp(base, float3(0.05, 0.05, 0.055), fascia);
 rough = lerp(rough, 0.4, fascia);
 metal = lerp(metal, 0.3, fascia);
-base = lerp(base, float3(0.0, 0.0, 0.0), gm);
-rough = lerp(rough, 0.03, gm);
-metal = lerp(metal, 0.0, gm);
+// kinh: phan xa kieu kim loai voi F0 cua lop phu (0,045 kinh thuong .. 0,3 kinh guong), khong co khuech tan;
+// noi that hien qua phan emissive theo do truyen sang cua kinh
+base = lerp(base, gF0, gm);
+rough = lerp(rough, 0.02 + 0.03 * paneR.x, gm);
+metal = lerp(metal, 1.0, gm);
 n = normalize(lerp(n, normalize(float3(tilt, 1.0)), gm));
 ao = lerp(ao, 1.0, gm);
 float wetF = Wetness * (0.35 + 0.65 * saturate(Grime.r + nearGround));
@@ -881,7 +999,7 @@ def view_inputs(b):
 def make_facade(mpc, tx):
     b = MatBuilder("M_TokyoFacade", mpc, tx)
     ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("UV2", b.uv(2)), ("Seed", b.vertex_color()),
-           ("Tw", b.tangent_ws())] + view_inputs(b) + [
+           ("Tw", b.tangent_ws()), ("Bw", b.bitangent_ws())] + view_inputs(b) + [
         ("TileC", (b.tex("T_WallTile_C", b.uv(0, tile("WallTile", 1 / 0.9))), "R")),
         ("TileN", (b.tex("T_WallTile_N", b.uv(0, tile("WallTile", 1 / 0.9))), "RGB")),
         ("TileM", (b.tex("T_WallTile_M", b.uv(0, tile("WallTile", 1 / 0.9))), "RGB")),
@@ -895,7 +1013,7 @@ def make_facade(mpc, tx):
         ("Nz", (b.tex("T_Noise", b.uv(0, 1 / 23.0)), "RGB")),
         ("Night", b.mpc_param("Night")), ("Wetness", b.mpc_param("Wetness")), ("TimeS", b.time()),
         ("LitFraction", b.scalar("LitFraction", 0.6)), ("WindowGlow", b.scalar("WindowGlow", 45.0)),
-        ("ShopGlow", b.scalar("ShopGlow", 140.0)), ("DayInterior", b.scalar("DayInterior", 60.0)),
+        ("ShopGlow", b.scalar("ShopGlow", 140.0)), ("DayInterior", b.scalar("DayInterior", 110.0)),
     ]
     b.shade("Facade", FACADE, ins, STD_OUT + [("oMetal", MP.MP_METALLIC, 1), ("oEmissive", MP.MP_EMISSIVE_COLOR, 3)])
     return b.finish(("used_with_nanite",))
@@ -949,8 +1067,13 @@ MARKING = LIB + r"""
 float macro = NzL.r;
 float mid = NzM.g;
 float height = AM.b;
-float wear = smoothstep(0.55, 0.8, mid * 0.6 + height * 0.4 + NzL.g * 0.2 - 0.1);
-float3 paint = float3(0.80, 0.80, 0.77) * (0.92 + 0.08 * mid);
+// Vach qua duong kieu Nhat (UV1.y = 2, UV1.x = lech khoi tim duong): son day mon theo vet banh xe cua tung lan
+float zebra = step(1.5, UV1.y);
+float lane = frac(abs(UV1.x) / 3.2);
+float dW = min(abs(lane - 0.27), abs(lane - 0.73));
+float track = zebra * exp(-dW * dW * 160.0) * (0.6 + 0.4 * mid);
+float wear = smoothstep(0.55, 0.8, mid * 0.6 + height * 0.4 + NzL.g * 0.2 - 0.1 + track * 0.45);
+float3 paint = float3(0.80, 0.80, 0.77) * (0.92 + 0.08 * mid) * (1.0 - 0.25 * track);
 float3 asph = AC * (0.82 + 0.36 * macro);
 float3 albedo = lerp(paint, asph, wear * 0.85);
 float rough = lerp(0.55, AM.g, wear);
@@ -995,7 +1118,7 @@ def make_road(mpc, tx):
 
 def make_marking(mpc, tx):
     b = MatBuilder("M_TokyoMarking", mpc, tx)
-    ins = ground_inputs(b) + [
+    ins = ground_inputs(b) + [("UV1", b.uv(1)),
         ("AC", (b.tex("T_Asphalt_C", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
         ("AN", (b.tex("T_Asphalt_N", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
         ("AM", (b.tex("T_Asphalt_M", b.uv(0, tile("Asphalt", 0.25))), "RGB")),
@@ -1221,6 +1344,19 @@ albedo *= lerp(1.0, 0.65, dirt);
 rough = saturate(rough + 0.2 * dirt);
 float dist = length(Pc) * 0.01;
 float fw = dist * PixelAngle / max(saturate(abs(dot(Nw, Vw))), 0.2);
+// Vet xuoc: son tray lo lop lot xam / kim loai sang hon; ma kem xuoc sang va nhan hon
+float scr = tk.Scratches(UV, fw) * (0.5 + 0.5 * NzS.r);
+if (pi == 3)
+{
+    albedo = lerp(albedo, albedo * 1.25, scr);
+    rough = lerp(rough, 0.22, scr);
+}
+else
+{
+    albedo = lerp(albedo, float3(0.46, 0.46, 0.45), scr * 0.7);
+    rough = lerp(rough, 0.3, scr * 0.8);
+    metal = lerp(metal, 0.6, scr * 0.5);
+}
 float3 n = float3(0.0, 0.0, 1.0);
 if (UV1.y > 0.5)
 {
