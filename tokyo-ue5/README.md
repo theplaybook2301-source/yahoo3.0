@@ -33,6 +33,7 @@ thì sinh bằng code. Mọi thứ đã có sẵn trong thư mục, không cần
 
 ```
 README.md                  file này
+CAP_NHAT_VA_CHAY.bat       cài / cập nhật game một chạm trên Windows rồi mở Unreal Editor (xem mục "Cài một chạm")
 Data/shibuya_osm.json.gz   dữ liệu OSM thô đã tải (© OpenStreetMap contributors, ODbL)
 Tools/
   fetch_osm.py             tải dữ liệu OSM (Overpass, nếu lỗi thì dùng API chính của OSM)
@@ -51,6 +52,7 @@ Tools/
   street_props.py          đồ vật phố gắn vào các ô: biển hiệu, màn hình LED, cột điện, dây điện, đèn giao thông,
                            rào chắn, gạch dẫn đường, nắp cống, máy lạnh/bồn nước trên mái, vị trí cây và xe buýt
   check_mesh.py            kiểm tra các ô .glb và file JSON (thêm --khronos: chạy gltf-validator chính thức)
+  win/cap_nhat.ps1         phần việc của CAP_NHAT_VA_CHAY.bat: tìm Unreal 5.8, build C++, nhập dữ liệu khi đổi, mở Editor
   check_walk.py            kiểm tra đi lại ở Center Gai trên tam giác va chạm: cửa hàng, điểm thông tin, thông suốt dọc phố
   requirements.txt         numpy, shapely, Pillow
 Unreal/TokyoTrip/
@@ -81,7 +83,48 @@ docs/
 - Card đồ họa: lần đầu chạy bản game, Unreal tự đo phần cứng để chọn mức chất lượng; đổi bằng phím G (xem phần Đồ họa).
 - Python 3.10+: chỉ cần khi muốn dựng lại bản đồ. Script trong Unreal dùng Python có sẵn của Editor.
 
-## Cài đặt và chạy lần đầu
+## Cài một chạm và cập nhật (Windows, khuyên dùng)
+
+File `CAP_NHAT_VA_CHAY.bat` làm hết các bước. Lần đầu nó tải toàn bộ game về máy. Các lần sau nó cập nhật đè lên bản
+mới nhất rồi mở Unreal Editor. Bạn chỉ cần bấm **Play**.
+
+Cần có sẵn: Unreal Engine 5.8, Visual Studio 2022 (xem mục *Cần có* bên dưới) và **Git**.
+Chưa có Git thì mở Command Prompt, gõ `winget install --id Git.Git -e`, rồi mở lại Command Prompt.
+
+**Lần đầu.** Mở Command Prompt, dán một lệnh để tải file về ổ F (đừng đặt file vào trong `F:\Tokyotrip`):
+```
+curl -L -o F:\TokyoTrip_CapNhat.bat https://raw.githubusercontent.com/theplaybook2301-source/yahoo3.0/ccr-8eb6d3ae-zn77y2/tokyo-ue5/CAP_NHAT_VA_CHAY.bat
+```
+Sau đó nhấp đúp vào `F:\TokyoTrip_CapNhat.bat`.
+
+**Các lần sau.** Bấm lối tắt **TokyoTrip - Cap nhat va choi** trên Desktop. File cập nhật tạo lối tắt này ở lần chạy đầu
+tiên, trỏ vào `F:\Tokyotrip\tokyo-ue5\CAP_NHAT_VA_CHAY.bat`, nên luôn dùng bản mới nhất. Nhớ đóng Unreal Editor trước.
+
+File làm theo thứ tự:
+1. Kiểm tra Unreal Editor đang đóng và máy có Git.
+2. Lần đầu: tải game vào `F:\Tokyotrip` (khoảng 250 MB, chỉ bản mới nhất). Lần sau: tải phần thay đổi rồi **ghi đè**
+   mọi file của game bằng bản mới. Những file Unreal tự sinh vẫn giữ nguyên: asset đã nhập (`Content/Tokyo`, level
+   `Shibuya`), `Binaries`, `Saved`, gói Vehicle nếu bạn đã thêm.
+3. Tự tìm Unreal Engine 5.8 (registry của Epic Launcher, rồi các thư mục hay gặp như `F:\UE\UE_5.8`). Không tìm thấy thì
+   hỏi đường dẫn một lần và nhớ vào `F:\Tokyotrip\engine_path.txt`.
+4. Build C++ (`TokyoTripEditor`, Win64, Development). Lần đầu mất vài phút, các lần sau chỉ dịch phần thay đổi.
+5. Nếu dữ liệu bản đồ, texture hoặc `tokyo_import.py` thay đổi (hoặc chưa có level `Shibuya`): mở Unreal và tự chạy
+   `tokyo_import.py --reimport`. Cửa sổ đen chờ tới khi script ghi dấu "nhập xong" (`Saved/TokyoImport.ok`).
+   Lần đầu lâu, vì Unreal phải biên dịch shader và nhập 36 ô bản đồ. Nếu chỉ C++ thay đổi thì bỏ qua bước này.
+6. Mở Unreal Editor với level Shibuya.
+
+Muốn cài vào thư mục khác: sửa dòng `set "DEST=F:\Tokyotrip"` trong file `.bat` đã tải trước khi chạy lần đầu.
+Muốn buộc nhập lại dữ liệu:
+`powershell -ExecutionPolicy Bypass -File F:\Tokyotrip\tokyo-ue5\Tools\win\cap_nhat.ps1 -Dest F:\Tokyotrip -ForceImport`.
+
+Nếu có lỗi, cửa sổ đen dừng lại và in các dòng lỗi (lỗi build C++, hoặc dòng cuối của `Saved/Logs/TokyoTrip.log` khi
+nhập lỗi). Chụp màn hình gửi cho Claude.
+
+Nói thẳng: file này đã được chạy thử với Git thật và PowerShell 7 trên Linux, dùng Unreal giả lập (kiểm tra cài lần
+đầu, cập nhật chỉ C++, cập nhật dữ liệu, lỗi build, lỗi nhập, sai phiên bản Unreal). Phần `.bat` và lần chạy thật với
+Unreal trên Windows chưa được thử.
+
+## Cài đặt thủ công (nếu không dùng file cập nhật)
 
 1. **Build C++.** Nhấp phải vào `Unreal/TokyoTrip/TokyoTrip.uproject`, chọn *Generate Visual Studio project files*.
    Mở `TokyoTrip.sln`, chọn cấu hình **Development Editor / Win64**, rồi Build.
@@ -106,7 +149,7 @@ docs/
 
    Lần đầu mất vài phút để build Nanite và biên dịch shader. Chạy lại script bao nhiêu lần cũng được:
    các actor do script đặt (tag `TokyoImport`) sẽ được xóa rồi đặt lại.
-   Tùy chọn: `--reimport` (nhập lại các ô), `--materials-only`, `--no-level`.
+   Tùy chọn: `--reimport` (nhập lại các ô), `--materials-only`, `--no-level`, `--stamp` (ghi dấu nhập xong, dùng bởi file cập nhật).
 5. Bấm **Play**.
 
 ## Điều khiển

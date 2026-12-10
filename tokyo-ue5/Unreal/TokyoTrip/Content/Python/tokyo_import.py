@@ -28,6 +28,8 @@ Tuy chon (them sau ten file khi chay bang 'py'):
   --reimport        nhap lai texture, o ban do va do vat ke ca khi da co
   --materials-only  chi tao lai MPC va vat lieu
   --no-level        khong dung level
+  --stamp           khi xong, chep Saved/TokyoImport.pending sang Saved/TokyoImport.ok (dung boi
+                    Tools/win/cap_nhat.ps1 de biet lan nhap tu dong da xong)
 
 Chay lai bao nhieu lan cung duoc: vat lieu duoc dung lai tu dau, actor do script dat (tag TokyoImport)
 duoc xoa roi dat lai.
@@ -71,6 +73,34 @@ def log(msg):
 
 def warn(msg):
     unreal.log_warning("[TokyoTrip] " + msg)
+
+
+def wait_asset_registry():
+    """Doi Asset Registry quet xong. Khi script chay ngay luc mo Editor (-ExecutePythonScript, do
+    Tools/win/cap_nhat.ps1 goi), lan quet dau co the chua xong va does_asset_exist bao sai."""
+    try:
+        ar = unreal.AssetRegistryHelpers.get_asset_registry()
+        fn = getattr(ar, "wait_for_completion", None)
+        if fn is not None:
+            fn()
+        else:
+            ar.search_all_assets(True)
+    except Exception as ex:  # noqa: BLE001
+        warn(f"khong doi duoc Asset Registry quet xong: {ex}")
+
+
+def write_stamp(project_dir):
+    """--stamp: chep ma phien ban trong Saved/TokyoImport.pending (cap_nhat.ps1 ghi) sang Saved/TokyoImport.ok."""
+    saved = os.path.join(project_dir, "Saved")
+    os.makedirs(saved, exist_ok=True)
+    try:
+        with open(os.path.join(saved, "TokyoImport.pending"), encoding="utf-8-sig") as f:
+            ver = f.read().strip() or "unknown"
+    except OSError:
+        ver = "unknown"
+    with open(os.path.join(saved, "TokyoImport.ok"), "w", encoding="utf-8") as f:
+        f.write(ver + "\n")
+    log(f"Da ghi dau nhap xong: {ver[:12]}")
 
 
 def try_set(obj, name, value, quiet=False):
@@ -2574,6 +2604,7 @@ def build_level(world, tiles, xf, props, mats, facade=None):
 def main(argv):
     reimport = "--reimport" in argv
     project_dir, content_dir = project_paths()
+    wait_asset_registry()
     world_path = os.path.join(content_dir, "MapData", "shibuya_world.json")
     with open(world_path, encoding="utf-8") as f:
         world = json.load(f)
@@ -2594,6 +2625,8 @@ def main(argv):
     if "--no-level" not in argv:
         build_level(world, tiles, xf, props, mats, facade)
     eal.save_directory(ROOT, only_if_is_dirty=True, recursive=True)
+    if "--stamp" in argv:
+        write_stamp(project_dir)
     log("Xong. Bam Play de bat dau o tuong Hachiko luc ban ngay. Phim N: doi gio, R: thoi tiet, G: chat luong do hoa. "
         + world.get("attribution", ""))
 
