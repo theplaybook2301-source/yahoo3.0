@@ -196,6 +196,8 @@ bool ATokyoCity::LoadWorld()
 		D.Floors = FMath::Max(1, static_cast<int32>(R[5]));
 		D.Seed = static_cast<int32>(R[6]);
 		D.Sub = static_cast<int32>(R[7]);
+		// Cot 9 (tuy chon): kieu cua. 1 = cua hang Center Gai: khung, kinh, bien da dung trong o ban do (Tools/center_gai_shops.py)
+		D.Style = R.Num() > 8 ? static_cast<int32>(R[8]) : 0;
 		Doors.Add(D);
 	}
 	// Via he cao hon mat duong (build_tiles.py ghi "sidewalk_cm"); do dat tren via he dung tren mat do.
@@ -340,12 +342,27 @@ void ATokyoCity::BuildDoors()
 	UInstancedStaticMeshComponent* ToriiPost = MakeISM(CylinderMesh, Paint(Vermilion, 0.55f), ETokyoUseKind::None, true);
 	UInstancedStaticMeshComponent* ToriiBeam = MakeISM(CubeMesh, Paint(Vermilion, 0.55f), ETokyoUseKind::None, true);
 	UInstancedStaticMeshComponent* ToriiTop = MakeISM(CubeMesh, Paint(FLinearColor(0.05f, 0.05f, 0.05f), 0.6f), ETokyoUseKind::None, true);
+	// Cua hang Center Gai: hop an chi de tia nhin trung (tuong tac "Vao ..."); kinh, khung, tay nam la hinh hoc o ban do.
+	// Hop chi chan tia Visibility (khong chan nhan vat): nhan vat dung sat cua kinh nhu ngoai doi.
+	UInstancedStaticMeshComponent* ShopDoor = MakeISM(CubeMesh, nullptr, ETokyoUseKind::Door, true);
+	ShopDoor->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
+	ShopDoor->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ShopDoor->SetCollisionResponseToAllChannels(ECR_Ignore);
+	ShopDoor->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	ShopDoor->SetHiddenInGame(true);
+	ShopDoor->SetCastShadow(false);
 
 	for (int32 i = 0; i < Doors.Num(); ++i)
 	{
 		const FTokyoDoor& D = Doors[i];
 		const int32 P = FMath::Clamp(static_cast<int32>(D.Place), 0, NumPlaces - 1);
 		const FVector Base = D.Location;
+		if (D.Style == 1)
+		{
+			// Location = giua cua o mat kinh (+3 cm); hop day 16 cm phu canh cua (rong 1,0 hoac 1,7 m), cao 2,2 m
+			Place(ShopDoor, Base, D.Yaw, FVector(6.f, 0.f, 110.f), FVector(16.f, 150.f, 220.f), i);
+			continue;
+		}
 		Place(DoorISM[P], Base, D.Yaw, FVector(6.f, 0.f, 115.f), FVector(12.f, 110.f, 230.f), i);
 		Place(Frame, Base, D.Yaw, FVector(4.f, 0.f, 236.f), FVector(10.f, 130.f, 12.f), i);
 		Place(Frame, Base, D.Yaw, FVector(4.f, -60.f, 115.f), FVector(10.f, 10.f, 240.f), i);

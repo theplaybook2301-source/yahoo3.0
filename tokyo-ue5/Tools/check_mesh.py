@@ -23,7 +23,7 @@ DEFAULT_WORLD = os.path.join(ROOT, "Unreal", "TokyoTrip", "Content", "MapData", 
 DEFAULT_MAPDATA = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData")
 EXPECTED_MATERIALS = {"Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail", "Marking", "Bridge",
                       "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole",
-                      "CGBrick", "CGPaver", "CGSign"}
+                      "CGBrick", "CGPaver", "CGSign", "CGShop"}
 CTYPE = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 

@@ -20,3 +20,6 @@ Unreal/TokyoTrip/Content/Python/__pycache__/
 
 # Ban goc tai ve cua fetch_scans.py
 Tools/_scan_cache/
+
+# Font OFL tai ve cua fetch_fonts.py (chi de ve texture, khong phan phoi)
+Tools/fonts/

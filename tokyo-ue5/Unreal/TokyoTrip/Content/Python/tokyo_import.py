@@ -48,7 +48,7 @@ LEVEL = "/Game/Shibuya"
 TAG = "TokyoImport"
 SLOTS = ("Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail", "Marking", "Bridge",
          "Concrete", "Metal", "Sign", "Screen", "Wire", "Signal", "Tactile", "Manhole",
-         "CGBrick", "CGPaver", "CGSign")   # 3 slot cuoi: pho Center Gai (Tools/center_gai.py)
+         "CGBrick", "CGPaver", "CGSign", "CGShop")   # 4 slot cuoi: pho Center Gai (Tools/center_gai*.py)
 PROP_SLOTS = ("Bark", "Leaves", "CarPaint", "Glass", "Tire", "Trim", "Light", "Rain")
 PROPS = ("Tree_Keyaki", "Tree_Ginkgo", "Tree_Maple", "Bus", "RainCylinder")
 # Mo-dun chi tiet mat tien (Tools/make_props.py -> MapData/Facade/*.glb, danh sach trong shibuya_facade.json)
@@ -137,6 +137,8 @@ TEXTURES = {
     "T_Herring_C": "color", "T_Herring_N": "normal", "T_Herring_M": "masks",
     "T_BrickPave_C": "color", "T_BrickPave_N": "normal", "T_BrickPave_M": "masks",
     "T_CGSigns_C": "color", "T_CGSigns_E": "gray",
+    # mat tien cua hang Center Gai: noi that theo loai cua hang, lop ke truoc, bien ten, vai, decal (Tools/cg_shop_art.py)
+    "T_CGShop_C": "color", "T_CGShop_E": "gray",
 }
 
 TC = unreal.TextureCompressionSettings
@@ -1447,6 +1449,194 @@ def make_sign(mpc, tx, name="M_TokyoSign", color="T_Signs_C", emissive="T_Signs_
     return b.finish(("used_with_nanite",))
 
 
+# ---- Mat tien cua hang Center Gai (slot CGShop, Tools/center_gai_shops.py) --------------------------
+# Mat kinh (UV1.x >= 100): UV0 = (met doc o cua hang, do cao so voi mat pho), UV1 = (100 + loai cua hang, be rong o),
+# UV2 = (ti le cua cuon keo xuong tu dinh kinh 2,7 m, 1 = mat tien mo khong kinh), VC.r = so ngau nhien.
+# Noi that bang interior mapping: phong rong = o cua hang, cao 3,3 m, sau 6 m; tuong sau / tuong ben lay anh noi that
+# cua loai cua hang (o 1024 x 512 = 6 m x 3,2 m trong atlas), lop ke/quay phia truoc la mat phang o do sau 1,8 m
+# (o 512 x 128 = 6 m x 1,5 m; diem den = trong suot); san va tran tinh bang code (tran co tam den).
+# Hai buoc: node Custom tinh toa do atlas cho tung mat (TextureSample can UV), roi node shade to mau.
+# Cac mat khac (UV1.x < 99): bien / vai / decal lay mau atlas tai UV0; UV1 = (che do sang, do nham):
+# >= 0 sang ca ngay, -1 chi ve dem, -2 khong sang, -3 decal dan kinh (diem den = kinh).
+CGSHOP_RAY = r"""
+float W = max(UV1.y, 0.5);
+float k = clamp(floor(UV1.x - 100.0 + 0.5), 0.0, 15.0);
+float2 p = float2(clamp(UV.x, 0.0, W), max(abs(UV.y), 0.02));
+float3 Tt = Tw - Nw * dot(Tw, Nw);
+Tt = Tt / max(length(Tt), 1e-4);
+float3 rdW = -Vw;
+float3 rd = float3(dot(rdW, Tt), rdW.z, min(dot(rdW, Nw), -0.03));
+float RH = 3.3;
+float RD = 6.0;
+float tz = RD / -rd.z;
+float tx = rd.x >= 0.0 ? (W - p.x) / max(rd.x, 1e-4) : p.x / max(-rd.x, 1e-4);
+float ty = rd.y >= 0.0 ? (RH - p.y) / max(rd.y, 1e-4) : p.y / max(-rd.y, 1e-4);
+float t = min(tz, min(tx, ty));
+float3 hp = float3(p, 0.0) + rd * t;
+float2 cellI = float2(k - 4.0 * floor(k / 4.0), floor(k / 4.0));
+"""
+CGSHOP_BACK_UV = CGSHOP_RAY + r"""
+float ub = frac((hp.x - 0.5 * W) / 6.0 + 0.5);
+float vb = 1.0 - saturate(hp.y / 3.2);
+return (cellI + float2(clamp(ub, 0.002, 0.998), clamp(vb, 0.004, 0.996))) * float2(0.25, 0.125);
+"""
+CGSHOP_SIDE_UV = CGSHOP_RAY + r"""
+float us = frac(-hp.z / 6.0 + (rd.x >= 0.0 ? 0.37 : 0.71));
+float vs = 1.0 - saturate(hp.y / 3.2);
+return (cellI + float2(clamp(us, 0.002, 0.998), clamp(vs, 0.004, 0.996))) * float2(0.25, 0.125);
+"""
+CGSHOP_FORE_UV = CGSHOP_RAY + r"""
+float tf = 1.8 / -rd.z;
+float3 fp = float3(p, 0.0) + rd * tf;
+float uf = frac((fp.x - 0.5 * W) / 6.0 + 0.5);
+float vf = 1.0 - saturate(fp.y / 1.5);
+return (cellI + float2(clamp(uf, 0.002, 0.998), clamp(vf, 0.01, 0.99))) * float2(0.125, 0.03125) + float2(0.0, 0.5);
+"""
+# Mau / do sang den theo loai cua hang (khop CG_KINDS trong Tools/cg_shop_art.py; thu tu = atlas cg_shop.kinds)
+CGSHOP_KINDS = r"""
+float4 KL[16] = { float4(1.00, 0.98, 0.95, 1.25), float4(1.00, 0.86, 0.68, 0.85), float4(1.00, 0.95, 0.88, 1.00),
+                  float4(1.00, 0.80, 0.58, 0.75), float4(1.00, 0.84, 0.62, 0.90), float4(1.00, 0.96, 0.90, 1.15),
+                  float4(0.85, 0.80, 1.00, 0.70), float4(0.95, 0.70, 1.00, 0.60), float4(0.96, 0.99, 1.00, 1.35),
+                  float4(1.00, 0.70, 0.45, 0.60), float4(1.00, 0.92, 0.90, 1.00), float4(1.00, 0.95, 0.86, 1.00),
+                  float4(1.00, 0.95, 0.88, 1.00), float4(0.95, 0.98, 1.00, 1.20), float4(1.00, 0.95, 0.90, 1.10),
+                  float4(1.00, 0.96, 0.96, 1.20) };
+float3 FL[16] = { float3(0.72, 0.72, 0.70), float3(0.42, 0.30, 0.19), float3(0.50, 0.50, 0.49), float3(0.30, 0.20, 0.12),
+                  float3(0.24, 0.23, 0.22), float3(0.60, 0.55, 0.48), float3(0.12, 0.08, 0.18), float3(0.10, 0.08, 0.12),
+                  float3(0.75, 0.75, 0.74), float3(0.28, 0.18, 0.10), float3(0.85, 0.80, 0.80), float3(0.55, 0.42, 0.30),
+                  float3(0.50, 0.38, 0.25), float3(0.85, 0.85, 0.85), float3(0.60, 0.48, 0.32), float3(0.88, 0.86, 0.86) };
+"""
+CGSHOP = LIB + r"""
+float mode = UV1.x;
+float dist = length(Pc) * 0.01;
+float ndv = saturate(abs(dot(Nw, Vw)));
+float fw = max(dist * PixelAngle / max(ndv, 0.25), 1e-4);
+float3 base = SC * 0.85;
+float rough = 0.4;
+float metal = 0.0;
+float spec = 0.5;
+float3 n = float3(0.0, 0.0, 1.0);
+float3 em = float3(0.0, 0.0, 0.0);
+if (mode < 99.5)
+{
+    // bien / vai / decal: do nham theo UV1.y, bien thien nhe theo vet bui
+    float lit = mode < -1.5 ? 0.0 : 1.0;
+    float dayK = mode < -0.5 ? 0.0 : SignDay;
+    float glow = SignGlow * lerp(dayK, 1.0, Night) * lit;
+    rough = saturate(UV1.y + (NzS.r - 0.5) * 0.18);
+    base *= 0.92 + 0.16 * NzS.g;
+    em = SC * SE * glow;
+    if (mode < -2.5)
+    {
+        // decal dan kinh: phan nen den cua o atlas la kinh (phan xa, sau kinh la cua hang sang den)
+        float hole = 1.0 - saturate((tk.Luma(SC) - 0.03) / 0.03);
+        base = lerp(base, float3(0.045, 0.05, 0.047), hole);
+        metal = hole;
+        rough = lerp(rough, 0.05, hole);
+        em = lerp(em, float3(1.0, 0.95, 0.88) * ShopGlow * 0.3, hole);
+    }
+}
+else
+{
+""" + CGSHOP_RAY.replace("\n", "\n    ") + CGSHOP_KINDS.replace("\n", "\n    ") + r"""
+    int ki = (int)k;
+    float shut = UV2.x;
+    float openF = step(0.5, UV2.y);
+    float seedV = floor(Seed.r * 255.0 + 0.5) / 255.0;
+    float3 lampC = KL[ki].rgb;
+    float gain = KL[ki].a;
+    float isBack = step(tz, t + 1e-4);
+    float isSide = (1.0 - isBack) * step(tx, t + 1e-4);
+    float isFlat = saturate(1.0 - isBack - isSide);
+    float isCeil = isFlat * step(0.0, rd.y);
+    float isFloor = isFlat - isCeil;
+    // san gach / go: mach gach loc theo kich thuoc diem anh
+    float2 fq = float2(hp.x, -hp.z) / 0.6;
+    float fwq = fw * 2.0 / 0.6;
+    float tileM = tk.Pulse(fq.x, 0.03, 1.0, fwq) * tk.Pulse(fq.y, 0.03, 1.0, fwq);
+    float3 floorC = FL[ki] * lerp(0.75, 1.0, tileM) * (0.9 + 0.2 * tk.H12(floor(fq) + seedV * 17.0));
+    float panel = isCeil * tk.Pulse(hp.x / 1.5, 0.15, 0.85, fw / 1.5) * tk.Pulse(-hp.z / 1.5, 0.4, 0.6, fw / 1.5);
+    float3 ic = BackC * isBack + SideC * 0.8 * isSide + floorC * isFloor + float3(0.82, 0.82, 0.80) * isCeil;
+    float depth = -hp.z;
+    float hy = hp.y;
+    // lop ke / quay phia truoc (mat phang sau 1,8 m; diem den trong suot)
+    float tf = 1.8 / -rd.z;
+    float3 fp = float3(p, 0.0) + rd * tf;
+    float foreM = step(tf, t) * step(0.0, fp.x) * step(fp.x, W) * step(0.0, fp.y) * step(fp.y, 1.5)
+                * step(0.06, max(ForeC.r, max(ForeC.g, ForeC.b)));
+    ic = lerp(ic, ForeC, foreM);
+    depth = lerp(depth, 1.8, foreM);
+    hy = lerp(hy, fp.y, foreM);
+    float shadeIn = lerp(0.5, 1.0, saturate(hy / RH)) * exp(-0.07 * depth);
+    float3 light = lampC * ShopGlow * gain;
+    float3 dayIn = DayInterior * (1.0 - Night) * float3(0.8, 0.85, 0.95) * exp(-0.35 * depth);
+    float3 full = ic * shadeIn * (light + dayIn * 0.5) + panel * (1.0 - foreM) * light * 10.0
+                + BackE * BackC * isBack * (1.0 - foreM) * light * 2.0;
+    float3 avgIn = 0.42 * (light * 0.85 + dayIn * 0.2);
+    float3 interior = lerp(full, avgIn, saturate((fw - 0.04) * 8.0));
+    // kinh: phan xa F0 0,04 (Lumen), noi that qua phan emissive theo (1 - Fresnel); vet tay / bui o phan duoi kinh
+    float F = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    float2 tilt = (tk.H22(float2(seedV * 31.0, floor(p.x / 1.8))) - 0.5) * 0.02;
+    float smudge = saturate(NzS.b * 1.4 - 0.4) * saturate(1.2 - p.y / 1.8);
+    if (openF > 0.5)
+    {
+        base = float3(0.0, 0.0, 0.0);
+        spec = 0.0;
+        rough = 1.0;
+        em = interior;
+    }
+    else
+    {
+        base = float3(0.045, 0.05, 0.047);
+        metal = 1.0;
+        rough = 0.03 + 0.14 * smudge + 0.02 * NzS.r;
+        n = normalize(float3(tilt, 1.0));
+        em = interior * float3(0.94, 0.97, 0.95) * 0.88 * (1.0 - F);
+    }
+    // cua cuon thep gon song (keo xuong tu dinh kinh 2,7 m), ban dan o phan duoi
+    float shTop = 2.70;
+    float sh = step(0.001, shut) * step(shTop * (1.0 - shut), p.y);
+    float aa = saturate(1.0 - fw / 0.02);
+    float corr = sin(p.y * 6.2832 / 0.075);
+    float grimeS = saturate(1.0 - p.y / 1.2) * (0.4 + 0.6 * NzS.g) + 0.25 * saturate(NzS.r * 2.0 - 1.2);
+    float3 shC = float3(0.56, 0.57, 0.57) * (0.88 + 0.12 * corr * aa) * lerp(1.0, 0.62, grimeS);
+    base = lerp(base, shC, sh);
+    metal = lerp(metal, 0.55, sh);
+    rough = lerp(rough, 0.42 + 0.25 * grimeS, sh);
+    spec = lerp(spec, 0.5, sh);
+    em *= 1.0 - sh;
+    n = normalize(lerp(n, normalize(float3(0.0, corr * 0.35 * aa, 1.0)), sh));
+}
+rough = lerp(rough, rough * 0.45, saturate(Wetness));
+float3 oBase = base;
+float oRough = rough;
+float oMetal = metal;
+float oSpec = spec;
+float3 oNormal = n;
+float oAO = 1.0;
+float3 oEmissive = em;
+"""
+
+
+def make_cg_shop(mpc, tx):
+    b = MatBuilder("M_TokyoCGShop", mpc, tx)
+    geo = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Tw", b.tangent_ws()), ("Vw", b.camera_vector()),
+           ("Nw", b.vertex_normal())]
+    back = b.custom("CGShopBackUV", CGSHOP_BACK_UV, geo, size=2)
+    side = b.custom("CGShopSideUV", CGSHOP_SIDE_UV, geo, size=2)
+    fore = b.custom("CGShopForeUV", CGSHOP_FORE_UV, geo, size=2)
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("UV2", b.uv(2)), ("Seed", b.vertex_color()), ("Tw", b.tangent_ws())] + \
+        view_inputs(b) + [
+        ("BackC", (b.tex("T_CGShop_C", (back, "")), "RGB")), ("BackE", (b.tex("T_CGShop_E", (back, "")), "R")),
+        ("SideC", (b.tex("T_CGShop_C", (side, "")), "RGB")), ("ForeC", (b.tex("T_CGShop_C", (fore, "")), "RGB")),
+        ("SC", (b.tex("T_CGShop_C"), "RGB")), ("SE", (b.tex("T_CGShop_E"), "R")),
+        ("NzS", (b.tex("T_Noise", b.uv(0, 1.7)), "RGB")),
+        ("Night", b.mpc_param("Night")), ("Wetness", b.mpc_param("Wetness")),
+        ("ShopGlow", b.scalar("ShopGlow", 140.0)), ("DayInterior", b.scalar("DayInterior", 110.0)),
+        ("SignGlow", b.scalar("SignGlow", 350.0)), ("SignDay", b.scalar("SignDay", 0.6))]
+    b.shade("CGShop", CGSHOP, ins, STD_OUT + [("oMetal", MP.MP_METALLIC, 1), ("oEmissive", MP.MP_EMISSIVE_COLOR, 3)])
+    return b.finish(("used_with_nanite",))
+
+
 # ---- Man hinh LED lon -------------------------------------------------------------------------
 # UV0 = 0..1 tren mat man hinh, UV1.x = so hieu man hinh. Cong thuc chon khung phai khop
 # ATokyoStreetDressing::ScreenFrame (C++ to mau den chieu xuong duong theo khung dang chieu).
@@ -1837,6 +2027,7 @@ def make_materials(mpc, tx):
     m["Wire"] = make_wire(mpc, tx)
     m["Sign"] = make_sign(mpc, tx)
     m["CGSign"] = make_sign(mpc, tx, "M_TokyoCGSign", "T_CGSigns_C", "T_CGSigns_E")
+    m["CGShop"] = make_cg_shop(mpc, tx)
     m["Screen"] = make_screen(mpc, tx)
     m["Signal"] = make_signal(mpc, tx)
     m["Awning"] = make_awning(mpc, tx)

@@ -25,6 +25,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, substring, unary_union
 
+import center_gai_shops
 import street_props as sp
 
 NAME = "渋谷センター街"
@@ -37,6 +38,7 @@ BAND = 0.30           # be rong dai da trang
 LAMP_STEP = 19.0      # khoang cach cot den doc pho (so le hai ben)
 LAMP_FROM_WALL = 1.3  # cot den cach mat nha
 WIRE_STEP = 23.0      # khoang cach cac nhip day dien qua pho
+BLADE_Z0 = 4.35       # bien doc bat dau tren mat tien cua hang tang tret (go tren 4,16 m)
 
 # Che do phat sang cua slot CGSign (UV1.x): >= 0 bien thuong (sang ca ngay lan dem),
 # -1 = chi sang ve dem (bong den, bien ten pho, chu cong vom), -2 = khong bao gio sang (son, vai)
@@ -68,9 +70,12 @@ def _flipv(rect):
 
 
 class CenterGai:
-    def __init__(self, osm, car_ground, blds, scramble_xy, atlas, hash01):
+    def __init__(self, osm, car_ground, blds, scramble_xy, atlas, hash01, shop_atlas=None):
         self.ok = False
         self.atlas = atlas or {}
+        self.shop_atlas = shop_atlas or {}
+        self.gate_posts = []
+        self.shops = None
         self.h01 = hash01
         self.lamps = []
         self.front_ids = set()
@@ -145,6 +150,12 @@ class CenterGai:
         self.fronts = self.frontages()
         # nha mat pho: build_tiles bo bien hieu chung cua cac nha nay (pho co bo bien hieu rieng day dac)
         self.front_ids = {b.id for (b, _, _) in self.fronts}
+        q, t, n = self.frame_at(GATE_S)
+        self.gate_posts = [(q[0] + n[0] * sg * off, q[1] + n[1] * sg * off) for sg, off in self._gate_offsets().items()]
+        # mat tien cua hang tang tret (center_gai_shops.py): chia o truoc de build_tiles biet vi tri cua vao
+        self.shop_faces = self._shop_faces(car_ground)
+        self.shops = center_gai_shops.ShopFronts(self)
+        self.shops.plan([(x, y) for (x, y, _, _, _) in self.lamps] + self.gate_posts)
         self.ok = True
         print(f"Center Gai: s {self.s0:.0f}-{self.s1:.0f} m, mat pho {self.area.area:.0f} m2 "
               f"(gach xuong ca {self.centre.area:.0f} m2), {len(self.lamps)} cot den")
@@ -450,7 +461,8 @@ class CenterGai:
     # Cong vom dau pho
     # ------------------------------------------------------------------------------------------
 
-    def _gate(self, ctx):
+    def _gate_offsets(self):
+        """Khoang cach tu truc pho toi hai cot cong (cach tuong 0,7 m, toi da 5,3 m)."""
         q, t, n = self.frame_at(GATE_S)
         offs = {}
         for sg in (1, -1):
@@ -458,6 +470,17 @@ class CenterGai:
             ds = [d for d in ds if d is not None]
             d = min(ds) if ds else 6.0
             offs[sg] = max(STRIP + BAND + 0.6, min(5.3, d - 0.7))
+        return offs
+
+    def shop_doors(self, ue_xy, ue_yaw):
+        """Cua vao duoc cua cac o cua hang: (hang "doors" kieu 1, (x, y, nx, ny, nha, loai))."""
+        if not self.ok or self.shops is None:
+            return [], []
+        return self.shops.door_rows(ue_xy, ue_yaw)
+
+    def _gate(self, ctx):
+        q, t, n = self.frame_at(GATE_S)
+        offs = self._gate_offsets()
         m = ctx.meshes_at(q)
         sign, metal, wire = m["CGSign"], m["Metal"], m["Wire"]
         # so do tu anh cong (ti le theo cot cao ~6 m): ong canh phi ~0.9 m, cao hon vong noi ~2.8 m,
@@ -599,6 +622,35 @@ class CenterGai:
                 if abs(en[0] * t[0] + en[1] * t[1]) > 0.6:
                     continue
                 out.append((b, e, s))
+        return out
+
+    def _shop_faces(self, car_ground):
+        """Canh tuong co mat tien cua hang tang tret: (nha, canh, s, do cao chan).
+        Gom cac mat nha nhin ra pho (ke ca mat nhin doc pho o cho re / cuoi pho) va cac mat nha hai ben loi vao
+        nhin ve phia nga tu (anh that: hieu sach ben trai, toa kinh ben phai) - nhung mat nay dung tren via he
+        cao SIDEWALK_H nen mat tien nang len theo."""
+        q, gt, _ = self.frame_at(GATE_S)
+        near_roads = [LineString(w.coords).buffer(w.width / 2.0) for w in car_ground
+                      if LineString(w.coords).distance(Point(q)) < 45.0]
+        roads = unary_union(near_roads) if near_roads else Polygon()
+        out = []
+        for b in self.near_blds:
+            if b.min_height > 0.5 or b.tags.get("building") in ("roof", "carport"):
+                continue
+            for e in sp.edges_ccw(b.poly):
+                p0, p1, L, et, en = e
+                if L < 2.5:
+                    continue
+                mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
+                probe = Point(mx + en[0] * 0.8, my + en[1] * 0.8)
+                if self.area.contains(probe):
+                    out.append((b, e, self.line.project(probe), 0.0))
+                    continue
+                if math.hypot(mx - q[0], my - q[1]) > 32.0 or en[0] * -gt[0] + en[1] * -gt[1] < 0.3:
+                    continue
+                if roads.contains(probe) or self.bu.contains(probe) or b.height < 3.4:
+                    continue
+                out.append((b, e, self.line.project(probe), sp.SIDEWALK_H))
         return out
 
     def _blade(self, ctx, x, y, et, en, z0, n_cells, top_h, key):
@@ -751,6 +803,8 @@ class CenterGai:
 
         n_blade = n_fascia = n_wall = n_flood = 0
         fronts = self.fronts
+        shop_fronts = ({(fb.id, round(fe[0][0], 2), round(fe[0][1], 2)) for (fb, fe, _) in self.shops.fronts}
+                       if self.shops else set())
         wide = self._rect("wide")
         for (b, e, s) in fronts:
             p0, p1, L, et, en = e
@@ -762,25 +816,26 @@ class CenterGai:
             ends = [0.55] if L < 7.0 else [0.55, L - 0.55]
             if L > 16.0 and self.h01("cgmid", key) < 0.5:
                 ends.append(L / 2.0)
-            avail = b.height - 0.8 - 3.3
-            if b.height >= 7.5 and avail >= 2.0:
+            avail = b.height - 0.8 - BLADE_Z0
+            if b.height >= 8.5 and avail >= 2.0:
                 n_cells = min(4, int(avail / ((0.78 - 0.04) * 6.0)))
                 for k, sb in enumerate(ends):
                     bx, by = p0[0] + et[0] * sb, p0[1] + et[1] * sb
                     if not clear(bx + en[0] * 0.6, by + en[1] * 0.6, 1.9):
                         continue
-                    self._blade(ctx, bx, by, et, en, 3.3, n_cells, avail, key + (k,))
+                    self._blade(ctx, bx, by, et, en, BLADE_Z0, n_cells, avail, key + (k,))
                     n_blade += 1
-            # bien ngang tren cua hang (tang tret)
-            if L >= 3.2:
+            # bien ngang tang tret: nay nam trong mat tien cua hang (center_gai_shops.py); mat nha khong du dai
+            # de chia o cua hang van giu mot bien ngang tren tuong
+            if 3.2 <= L and (b.id, round(p0[0], 2), round(p0[1], 2)) not in shop_fronts:
                 w = min(L - 1.6, 4.2)
                 mx, my = p0[0] + et[0] * L / 2.0, p0[1] + et[1] * L / 2.0
                 r = self.h01("cgfas", key)
                 if r < 0.4 and wide:
                     cell = wide[int(r / 0.4 * len(wide)) % len(wide)]
-                    self._fascia(ctx, mx, my, et, en, 2.95, w, cell["rect"], (100.0, self.h01("cgff", key)))
+                    self._fascia(ctx, mx, my, et, en, 3.6, w, cell["rect"], (100.0, self.h01("cgff", key)))
                 else:
-                    sp.wall_sign(ctx, mx, my, et, en, 2.95, w, key + ("f",))
+                    sp.wall_sign(ctx, mx, my, et, en, 3.6, w, key + ("f",))
                 n_fascia += 1
             # bien ngang cac tang tren (giua mat nha, chua cho hai bien doc)
             for f in range(1, min(b.floors, 6)):
@@ -847,8 +902,10 @@ class CenterGai:
                 n_poster += 1
         n_grate = self._grates(ctx)
         n_wire = self._wires(ctx)
+        shop_stats = self.shops.build(ctx, keep_out) if self.shops else {}
         stats = {"cg_lamps": len(self.lamps), "cg_blades": n_blade, "cg_fascias": n_fascia, "cg_wall_signs": n_wall,
                  "cg_floodlights": n_flood, "cg_posters": n_poster, "cg_grates": n_grate, "cg_wires": n_wire,
                  "cg_frontages": len(fronts)}
+        stats.update(shop_stats)
         print("Center Gai: " + ", ".join(f"{k[3:]} {v}" for k, v in stats.items()))
         return stats

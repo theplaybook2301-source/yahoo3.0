@@ -75,6 +75,9 @@ MATERIALS = {
     "CGBrick":  (0.45, 0.28, 0.22, 1.0),
     "CGPaver":  (0.66, 0.64, 0.61, 1.0),
     "CGSign":   (0.90, 0.90, 0.88, 1.0),
+    # mat tien cua hang tang tret Center Gai (center_gai_shops.py): kinh co noi that (UV1.x >= 100) hoac bien /
+    # vai / decal lay mau atlas T_CGShop tai UV0 (UV1.x < 0 hoac 0)
+    "CGShop":   (0.30, 0.32, 0.34, 1.0),
 }
 
 # Loai noi that - thu tu khop voi ETokyoPlace trong TokyoData.h
@@ -1039,7 +1042,8 @@ def main():
     scramble_xy0 = next((osm.nodes[nid] for nid, tags in osm.node_tags.items()
                          if tags.get("name") == "渋谷駅前" and tags.get("highway") == "crossing"), None) \
         or proj(35.659482, 139.700560)
-    cg = center_gai.CenterGai(osm, car_ground, blds, scramble_xy0, atlas.get("cg_signs"), hash01)
+    cg = center_gai.CenterGai(osm, car_ground, blds, scramble_xy0, atlas.get("cg_signs"), hash01,
+                              shop_atlas=atlas.get("cg_shop"))
     if cg.ok:
         road_area = unary_union([road_area, cg.area])
     shapely.prepare(car_area)
@@ -1296,7 +1300,9 @@ def main():
     facade = facade_details.FacadeBuilder(
         ue_xy, ue_yaw, hash01, neighbor_height,
         near_road=lambda x, y: road_area.distance(Point(x, y)) < 3.0,
-        in_road=lambda x, y: car_area.contains(Point(x, y)))
+        in_road=lambda x, y: car_area.contains(Point(x, y)),
+        # mat tien cua hang Center Gai dung rieng (center_gai_shops.py): khong dat nep kinh / mai che chung
+        skip_shop=lambda x, y: cg.ok and cg.shops is not None and cg.shops.covers(x, y))
 
     def draw_building(b):
         m = meshes_at((b.poly.representative_point().x, b.poly.representative_point().y))
@@ -1335,7 +1341,8 @@ def main():
         if p.height >= 45.0 and p.style in (2, 6, 7):
             p.style = 4
         draw_building(p)
-    print(f"Chi tiet mat tien: {facade.buildings} toa, {len(facade.rows)} mo-dun ({facade.summary()})")
+    print(f"Chi tiet mat tien: {facade.buildings} toa, {len(facade.rows)} mo-dun ({facade.summary()}); "
+          f"bo {facade.skipped} mo-dun tang tret Center Gai")
 
     # ---- cua vao nha
     road_lines = [LineString(w.coords) for w in car_ground + ped_ground]
@@ -1343,6 +1350,11 @@ def main():
     doors = []
     door_spots = []
     skipped = 0
+    # Center Gai: moi o cua hang tang tret co cua vao rieng (kieu 1, loai noi that theo loai cua hang);
+    # cua chung cua toa nha do neu nam tren mat pho Center Gai thi bo (trung mat kinh cua hang)
+    cg_rows, cg_spots = cg.shop_doors(ue_xy, ue_yaw)
+    cg_door_bids = {sp_[4].id for sp_ in cg_spots}
+    n_cg_replaced = 0
     for b in blds:
         if not b.core or b.poly.area < 20.0:
             continue
@@ -1351,10 +1363,16 @@ def main():
             skipped += 1
             continue
         x, y, z, nx, ny = d
+        if b.id in cg_door_bids and cg.shops.covers(x + nx * 0.3, y + ny * 0.3):
+            n_cg_replaced += 1
+            continue
         X, Y = ue_xy(x, y)
-        doors.append([X, Y, round(z * 100.0, 1), ue_yaw(nx, ny), b.place, b.floors, b.seed % 2147483647, b.sub])
+        # cot 9: kieu cua (0 = cua chung co khung + bien do C++ dung, 1 = cua hang Center Gai da dung trong o ban do)
+        doors.append([X, Y, round(z * 100.0, 1), ue_yaw(nx, ny), b.place, b.floors, b.seed % 2147483647, b.sub, 0])
         door_spots.append((x, y, nx, ny, b))
-    print(f"Cua: {len(doors)} (bo qua {skipped} nha bi cac nha khac bao kin)")
+    doors.extend(cg_rows)
+    print(f"Cua: {len(doors)} (bo qua {skipped} nha bi cac nha khac bao kin; Center Gai {len(cg_rows)} cua hang, "
+          f"thay {n_cg_replaced} cua chung)")
     n_canopy = facade.entrances(door_spots, SIDEWALK_H)
     print(f"Mai dua loi vao van phong / nha ga: {n_canopy}")
 

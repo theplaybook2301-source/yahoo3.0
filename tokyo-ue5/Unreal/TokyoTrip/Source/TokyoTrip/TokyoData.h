@@ -72,6 +72,7 @@ struct FTokyoDoor
 	int32 Floors = 1;
 	int32 Seed = 0;
 	int32 Sub = 0;                           // kieu quan an: 0 com, 1 ramen, 2 sushi
+	int32 Style = 0;                         // 0 cua chung (C++ ve khung + bien), 1 cua hang Center Gai (hinh hoc trong o ban do)
 
 	FVector Outward() const { return FRotator(0.f, Yaw, 0.f).Vector(); }
 };

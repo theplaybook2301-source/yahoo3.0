@@ -90,8 +90,12 @@ class Seg:
 class FacadeBuilder:
     CHUNK = 1.5   # m: do phan giai khi do nha ben canh che tuong
 
-    def __init__(self, ue_xy, ue_yaw, hash01, neighbor_height, near_road, in_road):
+    def __init__(self, ue_xy, ue_yaw, hash01, neighbor_height, near_road, in_road, skip_shop=None):
         self.ue_xy, self.ue_yaw, self.hash01 = ue_xy, ue_yaw, hash01
+        # (x, y) -> diem truoc mat tuong nam tren pho co mat tien cua hang dung rieng (Center Gai): tang tret
+        # cua canh tuong do khong dat mo-dun nao (tru op, kinh, bien hieu da nam trong o ban do)
+        self.skip_shop = skip_shop
+        self.skipped = 0
         self.neighbor_height = neighbor_height   # (polygon, building) -> do cao nha khac de len (-1: khong co)
         self.near_road = near_road               # (x, y) -> diem gan long duong / pho di bo
         self.in_road = in_road                   # (x, y) -> diem nam tren long duong xe chay
@@ -101,6 +105,16 @@ class FacadeBuilder:
 
     # ------------------------------------------------------------------ tien ich
     def emit(self, kind, p, z, t, sx=1.0, sy=1.0, sz=1.0):
+        if self.skip_shop is not None and z < 4.3:
+            # t = huong doc tuong (mat ngoai o ben phai: n = (t.y, -t.x)), mo-dun cach tuong vai cm
+            if self.skip_shop(p[0] + t[1] * 0.8, p[1] - t[0] * 0.8):
+                if kind.startswith("Facade_Bar") and sz > 1.5 and z + sz > 5.0:
+                    # song dung cao (tuong kinh): bat dau tren mat tien cua hang
+                    sz -= 4.3 - z
+                    z = 4.3
+                else:
+                    self.skipped += 1
+                    return
         X, Y = self.ue_xy(p[0], p[1])
         k = K[kind]
         self.rows.append([X, Y, round(z * 100.0, 1), self.ue_yaw(t[0], t[1]),

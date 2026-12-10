@@ -913,6 +913,47 @@ def make_screens(g, font_path):
 # Ten pho la dia danh, khong phai thuong hieu; ten cua hang la tu chung chung (khong ten hieu that).
 # ------------------------------------------------------------------------------------------
 
+# Font theo vai tro (fetch_fonts.py tai ve Tools/fonts/); thieu thi dung font mac dinh --font
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+CG_FONT_ROLES = {}
+
+
+def load_font_roles():
+    import fetch_fonts
+    roles = {}
+    for role, (_, name) in fetch_fonts.FONTS.items():
+        p = os.path.join(FONT_DIR, name)
+        if os.path.exists(p):
+            roles[role] = p
+    CG_FONT_ROLES.clear()
+    CG_FONT_ROLES.update(roles)
+    return roles
+
+
+def cg_font(role, fallback):
+    return CG_FONT_ROLES.get(role, fallback) if role else fallback
+
+
+# kieu chu theo loai quan: bien that o Shibuya dung but long cho izakaya/ramen, minh trieu cho quan truyen thong,
+# chu tron cho do ngot, chu pop cho giai tri
+CG_WORD_ROLE = {}
+for _w in ("居酒屋", "焼鳥", "酒場", "立ち飲み", "串カツ", "もつ鍋", "ラーメン", "焼肉", "餃子", "うどん", "もんじゃ", "お好み焼", "たこ焼"):
+    CG_WORD_ROLE[_w] = "brush"
+for _w in ("寿司", "天ぷら", "そば", "定食", "牛タン", "質", "鍼灸", "歯科", "両替", "金券", "中華"):
+    CG_WORD_ROLE[_w] = "mincho_heavy"
+for _w in ("スイーツ", "クレープ", "カフェ", "パスタ", "ネイル", "美容室", "化粧品", "雑貨", "占い"):
+    CG_WORD_ROLE[_w] = "round_bold"
+for _w in ("カラオケ", "ゲーム", "ダーツ", "漫画喫茶", "麻雀"):
+    CG_WORD_ROLE[_w] = "pop"
+
+
+def cg_word_role(word, k=0):
+    for key, role in CG_WORD_ROLE.items():
+        if word.startswith(key) or key in word:
+            return role
+    return ("gothic_black", "gothic_heavy", "gothic_bold", "rock")[k % 4]
+
+
 CG_STREET = "渋谷センター街"
 CG_SHOPS = ["カラオケ", "居酒屋", "焼肉", "寿司", "ラーメン", "お好み焼", "もんじゃ", "麻雀", "漫画喫茶", "ダーツ", "古着",
             "靴", "ドラッグ", "カフェ", "牛タン", "焼鳥", "餃子", "天ぷら", "中華", "定食", "酒場", "占い", "ネイル",
@@ -938,8 +979,9 @@ def make_cg_signs(g, font_path):
     def rect(x0, y0, w, h):
         return [x0 / W, y0 / W, w / W, h / W]
 
-    def text_or_glyphs(box, text, fill, efill, start, vertical=False):
-        f = fit_font(font_path, text, box[2] - box[0], box[3] - box[1], start) if font_path else None
+    def text_or_glyphs(box, text, fill, efill, start, vertical=False, role=None):
+        fp = cg_font(role, font_path)
+        f = fit_font(fp, text, box[2] - box[0], box[3] - box[1], start) if fp else None
         if f:
             draw_text_center(d, box, text, f, fill)
             if efill is not None:
@@ -947,13 +989,18 @@ def make_cg_signs(g, font_path):
         else:
             pseudo_glyphs(d, box, fill, rng, vertical, max(1, len(text)))
 
-    def vertical_text(x0, y0, x1, y1, text, fill, efill, pad=0.08):
-        # viet doc: dau keo dai "ー" dung thang dung nhu chu doc that
-        chars = ["｜" if ch == "ー" else ch for ch in text]
-        step = (y1 - y0) / max(1, len(chars))
-        for j, ch in enumerate(chars):
+    def vertical_text(x0, y0, x1, y1, text, fill, efill, pad=0.08, role=None):
+        # viet doc: dau keo dai "ー" la net thang dung, ve tay (nhieu font khong co dang doc cua no)
+        step = (y1 - y0) / max(1, len(text))
+        for j, ch in enumerate(text):
             cb = (x0 + (x1 - x0) * pad, y0 + j * step + step * 0.04, x1 - (x1 - x0) * pad, y0 + (j + 1) * step - step * 0.04)
-            text_or_glyphs(cb, ch, fill, efill, int(step * 1.1), vertical=True)
+            if ch == "ー":
+                cx, bw = (cb[0] + cb[2]) / 2, max(2, (cb[2] - cb[0]) * 0.09)
+                d.rectangle([cx - bw / 2, cb[1] + step * 0.12, cx + bw / 2, cb[3] - step * 0.12], fill=fill)
+                if efill is not None:
+                    de.rectangle([cx - bw / 2, cb[1] + step * 0.12, cx + bw / 2, cb[3] - step * 0.12], fill=efill)
+                continue
+            text_or_glyphs(cb, ch, fill, efill, int(step * 1.1), vertical=True, role=role)
 
     # ---- bien ten pho (hai mat cua bien tren cot den dung chung o nay)
     # nen ngoai goc bo tron = mau vo hop den xam (bien la hop den co vien tron, khong phai tam trong suot)
@@ -961,7 +1008,7 @@ def make_cg_signs(g, font_path):
     d.rounded_rectangle([0, 0, 1023, 255], radius=110, fill=(236, 236, 230))
     de.rounded_rectangle([0, 0, 1023, 255], radius=110, fill=170)
     d.rounded_rectangle([10, 10, 1013, 245], radius=100, outline=(70, 70, 72), width=8)
-    text_or_glyphs((90, 40, 934, 216), CG_STREET, (18, 18, 18), 0, 170)
+    text_or_glyphs((90, 40, 934, 216), CG_STREET, (18, 18, 18), 0, 170, role="gothic_bold")
     out["plate"] = rect(0, 0, 1024, 256)
 
     # ---- 2 bien ngang dai tren mat cua hang (chu khac nhau)
@@ -972,7 +1019,8 @@ def make_cg_signs(g, font_path):
         d.rectangle([0, y0, 1023, y0 + 255], fill=bg)
         de.rectangle([0, y0, 1023, y0 + 255], fill=150 if kind == "lightbox" else 6)
         d.rectangle([12, y0 + 12, 1011, y0 + 243], outline=border, width=6)
-        text_or_glyphs((50, y0 + 36, 974, y0 + 220), CG_WIDE[int(words[k])], fg, 255, 160)
+        text_or_glyphs((50, y0 + 36, 974, y0 + 220), CG_WIDE[int(words[k])], fg, 255, 160,
+                       role=cg_word_role(CG_WIDE[int(words[k])], k))
         out["wide"].append({"rect": rect(0, y0, 1024, 256), "kind": kind})
 
     # ---- bang ron treo giua hai canh cong vom (anh that: bang ron su kien vang / den).
@@ -981,10 +1029,10 @@ def make_cg_signs(g, font_path):
     d.rectangle([0, y0, 1023, y0 + 255], fill=(18, 18, 20))
     d.polygon([(0, y0), (600, y0), (520, y0 + 255), (0, y0 + 255)], fill=(250, 214, 40))
     de.rectangle([0, y0, 1023, y0 + 255], fill=40)
-    text_or_glyphs((30, y0 + 22, 500, y0 + 92), "バスケットボールストリート", (20, 20, 22), None, 70)
-    text_or_glyphs((30, y0 + 100, 470, y0 + 236), "SHIBUYA", (20, 20, 22), None, 130)
-    text_or_glyphs((585, y0 + 30, 1000, y0 + 150), "Center-gai", (250, 110, 30), None, 120)
-    text_or_glyphs((600, y0 + 160, 990, y0 + 230), CG_STREET, (245, 245, 240), None, 64)
+    text_or_glyphs((30, y0 + 22, 500, y0 + 92), "バスケットボールストリート", (20, 20, 22), None, 70, role="gothic_black")
+    text_or_glyphs((30, y0 + 100, 470, y0 + 236), "SHIBUYA", (20, 20, 22), None, 130, role="latin_black")
+    text_or_glyphs((585, y0 + 30, 1000, y0 + 150), "Center-gai", (250, 110, 30), None, 120, role="latin_script")
+    text_or_glyphs((600, y0 + 160, 990, y0 + 230), CG_STREET, (245, 245, 240), None, 64, role="gothic_black")
     d.rectangle([6, y0 + 6, 1017, y0 + 249], outline=(250, 250, 250), width=4)
     out["gate_banner"] = rect(0, y0, 1024, 256)
 
@@ -1016,14 +1064,14 @@ def make_cg_signs(g, font_path):
             cx = x0 + 40 + s * 85
             d.ellipse([cx - 26, y0 + 20, cx + 26, y0 + 72], fill=col)
             d.ellipse([cx - 26, y0 + 440, cx + 26, y0 + 492], fill=col)
-        text_or_glyphs((x0 + 30, y0 + 110, x0 + 482, y0 + 280), t1, (200, 40, 110), 120, 150)
-        text_or_glyphs((x0 + 60, y0 + 290, x0 + 452, y0 + 420), t2, (40, 90, 170), 120, 110)
+        text_or_glyphs((x0 + 30, y0 + 110, x0 + 482, y0 + 280), t1, (200, 40, 110), 120, 150, role="latin_script")
+        text_or_glyphs((x0 + 60, y0 + 290, x0 + 452, y0 + 420), t2, (40, 90, 170), 120, 110, role="round_bold")
         out["banners"].append(rect(x0, y0, 512, 512))
 
     # ---- chu doc tren canh cong vom: nen trang, chu den, ca canh sang ve dem
     d.rectangle([1792, 0, 2047, 1023], fill=(238, 238, 234))
     de.rectangle([1792, 0, 2047, 1023], fill=150)
-    vertical_text(1792, 40, 2047, 984, CG_STREET, (16, 16, 16), 0, pad=0.12)
+    vertical_text(1792, 40, 2047, 984, CG_STREET, (16, 16, 16), 0, pad=0.12, role="gothic_black")
     out["gate"] = rect(1792, 0, 256, 1024)
 
     # ---- 2 tranh quang cao lon tren tuong (hu cau, khong thuong hieu that)
@@ -1054,7 +1102,7 @@ def make_cg_signs(g, font_path):
             # chu can giua trong x 170-854: tranh co the cat bot hai ben de thanh kho dung (center_gai._poster)
             for text, size, y, fill, stroke in ((AD_BRANDS[k * 3 % len(AD_BRANDS)], 200, 790, (255, 255, 255), 5),
                                                 (AD_WORDS[k + 4], 110, 660, (255, 240, 90), 3)):
-                f = fit_font(font_path, text, 684, size, size + 20)
+                f = fit_font(cg_font("latin_black" if size > 150 else "gothic_heavy", font_path), text, 684, size, size + 20)
                 if f:
                     x0b, _, x1b, _ = fd.textbbox((0, 0), text, font=f, stroke_width=stroke)
                     fd.text((512 - (x1b - x0b) / 2 - x0b, y), text, font=f, fill=fill, stroke_width=stroke,
@@ -1085,11 +1133,12 @@ def make_cg_signs(g, font_path):
             chars_h = seg_h - label_h - 40
             per = min(220, chars_h / max(1, len(word)))
             top = sy0 + 20 + (chars_h - per * len(word)) / 2
-            vertical_text(x0, top, x0 + 256, top + per * len(word), word, fg, 255, pad=0.1)
+            vertical_text(x0, top, x0 + 256, top + per * len(word), word, fg, 255, pad=0.1, role=cg_word_role(word, si))
             fb = (x0 + 18, sy0 + seg_h - label_h - 14, x0 + 238, sy0 + seg_h - 18)
             d.rectangle(fb, fill=fg)
-            text_or_glyphs((fb[0] + 8, fb[1] + 6, fb[2] - 8, fb[3] - 6), CG_FLOORS[int(rng.integers(0, len(CG_FLOORS)))],
-                           bg, 200, 90)
+            label = CG_FLOORS[int(rng.integers(0, len(CG_FLOORS)))]
+            text_or_glyphs((fb[0] + 8, fb[1] + 6, fb[2] - 8, fb[3] - 6), label, bg, 200, 90,
+                           role="latin_cond" if label.isascii() or set(label) <= set("0123456789BF·/") else "ud_bold")
         out["tall"].append({"rect": rect(x0, y0, 256, 1536), "segments": n})
 
     img.save(os.path.join(OUT_DIR, "T_CGSigns_C.jpg"), quality=90, subsampling=0, optimize=True)
@@ -1162,9 +1211,17 @@ def main():
     if not only or "screens" in only:
         atlas["screens"] = make_screens(Gen(a.seed + 7002), font)
         print(f"  screens    {len(atlas['screens'])} khung")
+    roles = load_font_roles()
+    if only & {"cgsigns", "cgshop"} or not only:
+        print(f"  font theo vai tro: {len(roles)} font trong {FONT_DIR}" if roles else
+              "  (chua co Tools/fonts: chay fetch_fonts.py de bien hieu Center Gai co nhieu kieu chu)")
     if not only or "cgsigns" in only:
         atlas["cg_signs"] = make_cg_signs(Gen(a.seed + 7003), font)
         print(f"  cgsigns    {len(atlas['cg_signs']['tall'])} bien doc, {len(atlas['cg_signs']['wide'])} bien ngang")
+    if not only or "cgshop" in only:
+        import cg_shop_art
+        atlas["cg_shop"] = cg_shop_art.make_cg_shop(OUT_DIR, cg_shop_art.Fonts(roles, font))
+        print(f"  cgshop     {len(atlas['cg_shop']['interiors'])} noi that cua hang, {len(atlas['cg_shop']['decals'])} decal")
     atlas["note"] = "Sinh boi Tools/make_textures.py. Chu tren bien hieu/quang cao la tu chung chung, ten hieu hu cau."
     with open(atlas_path, "w", encoding="utf-8") as f:
         json.dump(atlas, f, ensure_ascii=False, indent=1)
