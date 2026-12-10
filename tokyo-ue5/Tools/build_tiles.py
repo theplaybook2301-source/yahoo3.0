@@ -1534,6 +1534,16 @@ def main():
 
     ctx.pole_ok = pole_ok
 
+    def on_road(x, y):
+        return car_area.contains(Point(x, y))
+
+    def ground_z(x, y):
+        """Do cao mat dat: long duong va mat pho Center Gai = 0, con lai la via he."""
+        return 0.0 if (cg.contains(x, y) or on_road(x, y)) else SIDEWALK_H
+
+    ctx.on_road = on_road
+    ctx.ground_z = ground_z
+
     def blocked(x0, y0, x1, y1):
         ln = LineString([(x0, y0), (x1, y1)])
         for i in bld_tree.query(ln, predicate="intersects"):
@@ -1773,6 +1783,7 @@ def main():
         "trees": tree_rows,
         "buses": bus_rows,
         "screens": screen_rows,
+        "infos": cg.info_rows(ue_xy, ue_yaw),
         "screen_frames": [f["avg"] for f in atlas.get("screens", [])],
         "stats": {
             "buildings": len(blds), "buildings_core": sum(b.core for b in blds), "doors": len(doors),

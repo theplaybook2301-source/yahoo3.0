@@ -25,6 +25,16 @@ struct FTokyoSpot
 	int32 Variant = 0;
 };
 
+// Diem xem thong tin tren pho (bang ban do, bien bao, cong vom): hop an chi chan tia nhin, bam E hien chu.
+struct FTokyoInfo
+{
+	FVector Location = FVector::ZeroVector;  // tam hop (cm)
+	float Yaw = 0.f;                         // huong mat bien
+	FVector Box = FVector(30.f, 60.f, 60.f); // day, rong, cao (cm)
+	FString Name;
+	FString Text;
+};
+
 UCLASS()
 class TOKYOTRIP_API ATokyoCity : public AActor, public ITokyoUsable
 {
@@ -101,6 +111,7 @@ private:
 	void BuildLamps();
 	void BuildStreetFurniture();
 	void BuildStamps();
+	void BuildInfos();
 	void BuildLandmarks();
 	void BuildBounds();
 	void SpawnCars();
@@ -126,6 +137,7 @@ private:
 	TArray<FTokyoSpot> PostBoxes;
 	TArray<FTokyoSpot> Parking;
 	TArray<FTokyoSpot> Stamps; // Variant = id dau
+	TArray<FTokyoInfo> Infos;  // "infos" trong file the gioi (Tools/center_gai_infra.py)
 	FVector Spawn = FVector(0.f, 0.f, 120.f);
 	float SpawnYaw = 0.f;
 	FVector CarSpawn = FVector::ZeroVector;

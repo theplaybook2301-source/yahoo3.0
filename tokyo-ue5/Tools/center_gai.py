@@ -25,6 +25,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, substring, unary_union
 
+import center_gai_infra
 import center_gai_shops
 import street_props as sp
 
@@ -76,6 +77,7 @@ class CenterGai:
         self.shop_atlas = shop_atlas or {}
         self.gate_posts = []
         self.shops = None
+        self.infra = None
         self.h01 = hash01
         self.lamps = []
         self.front_ids = set()
@@ -156,6 +158,8 @@ class CenterGai:
         self.shop_faces = self._shop_faces(car_ground)
         self.shops = center_gai_shops.ShopFronts(self)
         self.shops.plan([(x, y) for (x, y, _, _, _) in self.lamps] + self.gate_posts)
+        # ha tang: cot dien mieng ngo, bien giao thong, coc chan, bang ban do, bien hieu sach (center_gai_infra.py)
+        self.infra = center_gai_infra.StreetInfra(self)
         self.ok = True
         print(f"Center Gai: s {self.s0:.0f}-{self.s1:.0f} m, mat pho {self.area.area:.0f} m2 "
               f"(gach xuong ca {self.centre.area:.0f} m2), {len(self.lamps)} cot den")
@@ -472,6 +476,12 @@ class CenterGai:
             offs[sg] = max(STRIP + BAND + 0.6, min(5.3, d - 0.7))
         return offs
 
+    def info_rows(self, ue_xy, ue_yaw):
+        """Diem xem thong tin tren pho (bang ban do, bien bao, cong): muc "infos" cua file the gioi."""
+        if not self.ok or self.infra is None:
+            return []
+        return self.infra.info_rows(ue_xy, ue_yaw)
+
     def shop_doors(self, ue_xy, ue_yaw):
         """Cua vao duoc cua cac o cua hang: (hang "doors" kieu 1, (x, y, nx, ny, nha, loai))."""
         if not self.ok or self.shops is None:
@@ -495,6 +505,7 @@ class CenterGai:
             sp.cylinder(metal, px, py, 0.0, 0.45, 0.27, 0.27, 16, uv1=(sp.METAL_LIGHT, 0.0))
             sp.cylinder(metal, px, py, Z_COLLAR - 0.35, Z_COLLAR + 0.2, 0.33, 0.33, 16, uv1=(sp.METAL_WHITE, 0.0))
             sp.cylinder(metal, px, py, Z_COLLAR - 0.42, Z_COLLAR - 0.35, 0.36, 0.36, 16, uv1=(sp.METAL_LIGHT, 0.0))
+            self._gate_post_details(metal, px, py, t, inward, Z_COLLAR)
             self._wrap_cyl(sign, px, py, 3.3, 4.5, 0.225, self._rect("banners")[0], (UNLIT, 0.5), (-inward[0], -inward[1]))
             # canh vom: thang dung roi uon vao trong, dau loe ra (mieng loa toi)
             path = [(px, py, Z_COLLAR + 0.2), (px, py, Z_TOP_V - 0.3)]
@@ -504,6 +515,14 @@ class CenterGai:
                 path.append((px + inward[0] * lat, py + inward[1] * lat, Z_TOP_V + R_ARC * math.sin(th)))
             side = (t[0], t[1], 0.0)
             self._tube_plane(metal, path, R_ARM, side, (sp.METAL_WHITE, 0.0), sides=18)
+            # mat bich noi cac doan ong vom (cap vanh + bu-long), bat sang o mep
+            for k in (1, 6, 11):
+                a, b = path[k], path[k + 1]
+                f = _norm(sp._sub(b, a))
+                for o in (-0.035, 0.035):
+                    c0 = (a[0] + f[0] * (o - 0.012), a[1] + f[1] * (o - 0.012), a[2] + f[2] * (o - 0.012))
+                    c1 = (a[0] + f[0] * (o + 0.012), a[1] + f[1] * (o + 0.012), a[2] + f[2] * (o + 0.012))
+                    self._tube_plane(metal, [c0, c1], R_ARM + 0.032, side, (sp.METAL_LIGHT, 0.0), sides=18)
             end, prev = path[-1], path[-2]
             f = _norm(sp._sub(end, prev))
             mouth = (end[0] + f[0] * 0.22, end[1] + f[1] * 0.22, end[2] + f[2] * 0.22)
@@ -538,6 +557,12 @@ class CenterGai:
                 self._panel(sign, (bxc + t[0] * so * 0.165, byc + t[1] * so * 0.165, 2.95), (-o[1], o[0], 0.0), 0.56, 1.26,
                             box_rect, o, (float(sg + 50), 0.5))
             tips[sg] = (px, py)
+            if sg == 1 and self.infra is not None:
+                o = (-t[0], -t[1])
+                self.infra._info(px + o[0] * 0.3, py + o[1] * 0.3, 1.3, o, (0.25, 0.8, 1.8), "Cổng Center Gai",
+                                 "Cổng vòm 渋谷センター街 (Shibuya Center Gai): phố mua sắm và ăn uống đông nhất Shibuya, "
+                                 "ngay cạnh giao lộ Scramble. Băng rôn giữa cổng ghi 'バスケットボールストリート': "
+                                 "đoạn đầu phố còn có tên phụ là Basketball Street. Chữ trên hai cánh vòm sáng đèn về đêm.")
         # bang ron giua hai canh (mep tren buoc vao doan thang dung cua canh)
         (lx, ly), (rx, ry) = tips[1], tips[-1]
         cx, cy = (lx + rx) / 2.0, (ly + ry) / 2.0
@@ -559,6 +584,37 @@ class CenterGai:
                 sp.tube(wire, [(ex, ey, zz), (px - across[0] * k * R_ARM, py - across[1] * k * R_ARM, zz)], 0.012, 3,
                         uv1=(0.0, 0.0))
         return [tips[1], tips[-1]]
+
+    def _gate_post_details(self, metal, px, py, t, inward, z_collar):
+        """Chi tiet co khi chan / than cot cong: tam de vuong + 8 bu-long, nap kiem tra, moi han, hop dien."""
+        dark, galv = (sp.METAL_DARK, 0.0), (sp.METAL_GALV, 0.0)
+
+        def r_at(z):
+            return 0.21 - 0.02 * z / z_collar
+
+        sp.obox(metal, px, py, 0.0, 0.035, (t[0], t[1]), 0.4, 0.4, uv1=dark)
+        for k in range(8):
+            a = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
+            bx, by = px + math.cos(a) * 0.335, py + math.sin(a) * 0.335
+            sp.cylinder(metal, bx, by, 0.035, 0.07, 0.024, 0.024, 6, uv1=galv)     # dai oc luc giac
+            sp.cylinder(metal, bx, by, 0.07, 0.1, 0.012, 0.012, 6, uv1=galv)       # dau bu-long
+        for zz in (1.95, 5.05):                                                       # moi han noi doan ong
+            sp.cylinder(metal, px, py, zz, zz + 0.025, r_at(zz) + 0.007, r_at(zz) + 0.007, 16, uv1=(sp.METAL_LIGHT, 0.0), cap=False)
+        # nap kiem tra day dien (phia nga tu), 4 vit
+        o = (-t[0], -t[1])
+        r = r_at(0.9)
+        hx, hy = px + o[0] * (r + 0.004), py + o[1] * (r + 0.004)
+        sp.obox(metal, hx, hy, 0.7, 1.12, (o[1], -o[0]), 0.075, 0.006, uv1=(sp.METAL_LIGHT, 0.0))
+        for (dz, dl) in ((0.73, -0.055), (0.73, 0.055), (1.09, -0.055), (1.09, 0.055)):
+            sp.cylinder(metal, hx + o[1] * dl + o[0] * 0.006, hy - o[0] * dl + o[1] * 0.006, dz, dz + 0.012, 0.008, 0.008, 6,
+                        uv1=galv)
+        # hop dien phia tuong (cap cho den LED tren canh vom) va ong cap xuong dat
+        b = (-inward[0], -inward[1])
+        rb = r_at(2.4)
+        bx, by = px + b[0] * (rb + 0.08), py + b[1] * (rb + 0.08)
+        sp.obox(metal, bx, by, 2.2, 2.62, (b[1], -b[0]), 0.13, 0.08, uv1=(sp.METAL_LIGHT, 0.0))
+        cx, cy = px + b[0] * (rb + 0.03) + b[1] * 0.08, py + b[1] * (rb + 0.03) - b[0] * 0.08
+        sp.cylinder(metal, cx, cy, 0.0, 2.2, 0.022, 0.022, 8, uv1=galv)
 
     # ------------------------------------------------------------------------------------------
     # Cot den cua pho
@@ -634,12 +690,21 @@ class CenterGai:
                       if LineString(w.coords).distance(Point(q)) < 45.0]
         roads = unary_union(near_roads) if near_roads else Polygon()
         out = []
+
+        def roomy(p0, et, en, L):
+            """Truoc mat tien con >= 2,5 m trong (khong mo cua hang ra khe hep giua hai nha: khong co cho dung truoc cua)."""
+            for f in (0.2, 0.5, 0.8):
+                x, y = p0[0] + et[0] * L * f + en[0] * 2.2, p0[1] + et[1] * L * f + en[1] * 2.2
+                if self.bu.intersects(Point(x, y).buffer(0.3)):
+                    return False
+            return True
+
         for b in self.near_blds:
             if b.min_height > 0.5 or b.tags.get("building") in ("roof", "carport"):
                 continue
             for e in sp.edges_ccw(b.poly):
                 p0, p1, L, et, en = e
-                if L < 2.5:
+                if L < 2.5 or not roomy(p0, et, en, L):
                     continue
                 mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
                 probe = Point(mx + en[0] * 0.8, my + en[1] * 0.8)
@@ -686,7 +751,7 @@ class CenterGai:
         o = (en[0], en[1], 0.0)
         self._panel(m["CGSign"], (x + en[0] * 0.145, y + en[1] * 0.145, zc), (-en[1], en[0], 0.0), w, h, rect, o, uv1)
 
-    def _poster(self, ctx, b, e, rect, key, portrait=1.0, under_sign=False):
+    def _poster(self, ctx, b, e, rect, key, portrait=1.0, under_sign=False, book_sign=False):
         """Tranh quang cao lon tren tuong. portrait > 1: kho dung (cat bot hai ben o tranh vuong, chu nam giua)."""
         p0, p1, L, et, en = e
         W = min(0.88 * L, 11.0)
@@ -719,7 +784,32 @@ class CenterGai:
         if under_sign:
             # bien ngang lon duoi tranh (anh that: bien cua hang sach rong ca mat nha o tang 2)
             sp.wall_sign(ctx, mx, my, et, en, min(5.2, zc - H / 2.0 - 1.4), min(0.9 * L, 8.4), (key, "under"))
+        if book_sign:
+            # toa hieu sach: bien ten hieu sach nen xanh chu trang (tu che, center_gai_infra.book_main)
+            self.infra.book_main(ctx, b, e, zc - H / 2.0 - 0.6)
         return True
+
+    def _bookstore_faces(self):
+        """Toa hieu sach goc cong vao: (mat vat nhin ve nga tu, mat doc pho chung goc), moi cai (s, nha, canh)."""
+        b = next((x for x in self.near_blds if x.id == center_gai_shops.BOOKSTORE_ID), None)
+        if b is None or not self.shop_atlas.get("book_main"):
+            return None, None
+        gq, gt, _ = self.frame_at(GATE_S)
+        best = None
+        edges = sp.edges_ccw(b.poly)
+        for e in edges:
+            p0, p1, L, et, en = e
+            mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
+            if L < 6.0 or en[0] * -gt[0] + en[1] * -gt[1] < 0.85 or math.hypot(mx - gq[0], my - gq[1]) > 30.0:
+                continue
+            d = math.hypot(mx - gq[0], my - gq[1])
+            if best is None or d < best[0]:
+                best = (d, b, e)
+        if best is None:
+            return None, None
+        corner = best[2][1]
+        long_e = next((e for e in edges if math.hypot(e[0][0] - corner[0], e[0][1] - corner[1]) < 0.05 and e[2] > 8.0), None)
+        return best, ((0.0, b, long_e) if long_e is not None else None)
 
     def _floodlight(self, ctx, x, y, en, z):
         m = ctx.meshes_at((x, y))
@@ -806,6 +896,8 @@ class CenterGai:
         shop_fronts = ({(fb.id, round(fe[0][0], 2), round(fe[0][1], 2)) for (fb, fe, _) in self.shops.fronts}
                        if self.shops else set())
         wide = self._rect("wide")
+        book_poster, book_long = self._bookstore_faces()
+        book_corner = book_poster[2][1] if book_poster else None
         for (b, e, s) in fronts:
             p0, p1, L, et, en = e
             if b.height > 40.0:
@@ -817,12 +909,25 @@ class CenterGai:
             if L > 16.0 and self.h01("cgmid", key) < 0.5:
                 ends.append(L / 2.0)
             avail = b.height - 0.8 - BLADE_Z0
+            is_book = book_corner is not None and b.id == center_gai_shops.BOOKSTORE_ID
             if b.height >= 8.5 and avail >= 2.0:
                 n_cells = min(4, int(avail / ((0.78 - 0.04) * 6.0)))
                 for k, sb in enumerate(ends):
                     bx, by = p0[0] + et[0] * sb, p0[1] + et[1] * sb
                     if not clear(bx + en[0] * 0.6, by + en[1] * 0.6, 1.9):
                         continue
+                    at_corner = is_book and math.hypot(bx - book_corner[0], by - book_corner[1]) < 1.5
+                    if at_corner and book_long is not None and e[0] == book_long[2][0]:
+                        # goc hieu sach: bien doc chi dan tang (B1-6F) roi bien doc thuong phia tren
+                        z_top = self.infra.book_dir(ctx, bx, by, et, en, BLADE_Z0 + 0.25)
+                        avail2 = b.height - 0.8 - (z_top + 0.15)
+                        if avail2 >= 4.5:
+                            self._blade(ctx, bx, by, et, en, z_top + 0.15, min(3, int(avail2 / ((0.78 - 0.04) * 6.0))),
+                                        avail2, key + (k,))
+                        n_blade += 1
+                        continue
+                    if at_corner:
+                        continue      # mat vat goc: nhuong cho bien chi dan tang o mat doc pho
                     self._blade(ctx, bx, by, et, en, BLADE_Z0, n_cells, avail, key + (k,))
                     n_blade += 1
             # bien ngang tang tret: nay nam trong mat tien cua hang (center_gai_shops.py); mat nha khong du dai
@@ -837,8 +942,8 @@ class CenterGai:
                 else:
                     sp.wall_sign(ctx, mx, my, et, en, 3.6, w, key + ("f",))
                 n_fascia += 1
-            # bien ngang cac tang tren (giua mat nha, chua cho hai bien doc)
-            for f in range(1, min(b.floors, 6)):
+            # bien ngang cac tang tren (giua mat nha, chua cho hai bien doc); hieu sach co bien tang rieng
+            for f in range(1, min(b.floors, 6) if not is_book else 1):
                 if f * sp.FLOOR_H + sp.FLOOR_H > b.height - 0.4:
                     break
                 if self.h01("cgws", key, f) > 0.55:
@@ -885,7 +990,9 @@ class CenterGai:
             p0, p1 = best[2][0], best[2][1]
             mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
             free = screen_free(mx, my, min(0.44 * best[2][2], 5.5))
-            if free and self._poster(ctx, best[1], best[2], posters[0], "p0", portrait=1.45, under_sign=True):
+            book = best[1].id == center_gai_shops.BOOKSTORE_ID and self.infra is not None
+            if free and self._poster(ctx, best[1], best[2], posters[0], "p0", portrait=1.45, under_sign=not book,
+                                     book_sign=book):
                 n_poster += 1
         best = None
         for (b, e, s) in fronts:
@@ -903,6 +1010,10 @@ class CenterGai:
         n_grate = self._grates(ctx)
         n_wire = self._wires(ctx)
         shop_stats = self.shops.build(ctx, keep_out) if self.shops else {}
+        if self.infra is not None:
+            if book_long is not None:
+                self.infra.book_bands(ctx, book_long[1], book_long[2])
+            shop_stats.update(self.infra.build(ctx, keep_out))
         stats = {"cg_lamps": len(self.lamps), "cg_blades": n_blade, "cg_fascias": n_fascia, "cg_wall_signs": n_wall,
                  "cg_floodlights": n_flood, "cg_posters": n_poster, "cg_grates": n_grate, "cg_wires": n_wire,
                  "cg_frontages": len(fronts)}

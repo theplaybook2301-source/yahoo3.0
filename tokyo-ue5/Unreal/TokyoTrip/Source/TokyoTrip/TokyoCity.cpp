@@ -235,6 +235,41 @@ bool ATokyoCity::LoadWorld()
 	ReadSpots(TEXT("parking"), Parking);
 	ReadSpots(TEXT("stamps"), Stamps);
 
+	// Diem xem thong tin: {"p": [X, Y, Z], "yaw": do, "box": [day, rong, cao], "name": "...", "text": "..."}
+	const TArray<TSharedPtr<FJsonValue>>* InfoArr = nullptr;
+	if (Json->TryGetArrayField(TEXT("infos"), InfoArr) && InfoArr)
+	{
+		for (const TSharedPtr<FJsonValue>& V : *InfoArr)
+		{
+			const TSharedPtr<FJsonObject>* Obj = nullptr;
+			if (!V.IsValid() || !V->TryGetObject(Obj) || !Obj || !Obj->IsValid())
+			{
+				continue;
+			}
+			const TArray<TSharedPtr<FJsonValue>>* P = nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* B = nullptr;
+			if (!(*Obj)->TryGetArrayField(TEXT("p"), P) || !P || P->Num() < 3)
+			{
+				continue;
+			}
+			FTokyoInfo I;
+			I.Location = FVector((*P)[0]->AsNumber(), (*P)[1]->AsNumber(), (*P)[2]->AsNumber());
+			double Yaw = 0.0;
+			(*Obj)->TryGetNumberField(TEXT("yaw"), Yaw);
+			I.Yaw = static_cast<float>(Yaw);
+			if ((*Obj)->TryGetArrayField(TEXT("box"), B) && B && B->Num() >= 3)
+			{
+				I.Box = FVector((*B)[0]->AsNumber(), (*B)[1]->AsNumber(), (*B)[2]->AsNumber());
+			}
+			(*Obj)->TryGetStringField(TEXT("name"), I.Name);
+			(*Obj)->TryGetStringField(TEXT("text"), I.Text);
+			if (!I.Text.IsEmpty())
+			{
+				Infos.Add(I);
+			}
+		}
+	}
+
 	const TArray<TSharedPtr<FJsonValue>>* SpawnArr = nullptr;
 	if (Json->TryGetArrayField(TEXT("spawn"), SpawnArr) && SpawnArr && SpawnArr->Num() >= 4)
 	{
@@ -474,6 +509,28 @@ void ATokyoCity::BuildStamps()
 	}
 }
 
+void ATokyoCity::BuildInfos()
+{
+	if (Infos.Num() == 0)
+	{
+		return;
+	}
+	// Bien that (hinh hoc, chu) nam trong o ban do; o day chi co hop an de tia nhin cua nhan vat trung.
+	// Chi chan kenh Visibility: khong can duong di, khong do bong.
+	UInstancedStaticMeshComponent* Hit = MakeISM(CubeMesh, nullptr, ETokyoUseKind::Look, true);
+	Hit->SetCollisionProfileName(UCollisionProfile::CustomCollisionProfileName);
+	Hit->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Hit->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Hit->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	Hit->SetHiddenInGame(true);
+	Hit->SetCastShadow(false);
+	for (int32 i = 0; i < Infos.Num(); ++i)
+	{
+		const FTokyoInfo& I = Infos[i];
+		Place(Hit, I.Location, I.Yaw, FVector::ZeroVector, I.Box, i);
+	}
+}
+
 void ATokyoCity::BuildLandmarks()
 {
 	UMaterialInterface* Bronze = Paint(FLinearColor(0.28f, 0.19f, 0.11f), 0.35f, 0.9f);
@@ -603,6 +660,7 @@ void ATokyoCity::BeginPlay()
 	BuildLamps();
 	BuildStreetFurniture();
 	BuildStamps();
+	BuildInfos();
 	BuildLandmarks();
 	BuildBounds();
 	SpawnCars();
@@ -754,6 +812,15 @@ bool ATokyoCity::GetUse(const FHitResult& Hit, FTokyoUse& OutUse) const
 		OutUse.Prompt = FString::Printf(TEXT("Đóng dấu: %s"), Names.IsValidIndex(Id) ? *Names[Id] : TEXT("?"));
 		return true;
 	}
+	case ETokyoUseKind::Look:
+	{
+		if (!Infos.IsValidIndex(Entry))
+		{
+			return false;
+		}
+		OutUse.Prompt = FString::Printf(TEXT("Xem: %s"), *Infos[Entry].Name);
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -781,6 +848,12 @@ void ATokyoCity::DoUse(ATokyoPlayerController* PC, const FTokyoUse& Use)
 		break;
 	case ETokyoUseKind::Stamp:
 		PC->CollectStamp(Use.Param);
+		break;
+	case ETokyoUseKind::Look:
+		if (Infos.IsValidIndex(Use.Index))
+		{
+			PC->ShowInfo(Infos[Use.Index].Name, Infos[Use.Index].Text);
+		}
 		break;
 	default:
 		break;

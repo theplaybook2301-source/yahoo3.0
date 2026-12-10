@@ -49,11 +49,18 @@ AWNING_KINDS = {"cafe": 0.6, "sweets": 0.5, "zakka": 0.4, "cosme": 0.3, "izakaya
 NOBORI_OF = {"ramen": [1, 0], "sweets": [3], "izakaya": [4, 7], "karaoke": [5], "drug": [6, 2], "apparel": [2],
              "gyudon": [0], "sushi": [0], "game": [0], "cosme": [2]}
 WAGON_KINDS = ("drug", "zakka", "cosme", "shoes")
-BOOKSTORE_ID = 90966  # toa ben trai cong vao (anh that: hieu sach nhieu tang)
+BOOKSTORE_ID = 136690966  # way OSM toa goc ben trai cong vao (anh that: hieu sach nhieu tang o goc)
+BOOKSTORE_R = 13.0        # chi cac o trong ban kinh nay quanh cong la hieu sach (toa OSM dai ~38 m doc pho)
 
 
 def _seed_col(r):
     return (int(r * 255.0) & 255, 255, 255, 255)
+
+
+def cg_gate_s(cg):
+    """Quang duong s cua cong vom (center_gai.GATE_S), doc qua module de tranh import vong."""
+    import center_gai
+    return center_gai.GATE_S
 
 
 class Bay:
@@ -111,7 +118,9 @@ class ShopFronts:
                 bay.seed = h("cgbay", *bay.key)
                 bay.s = s
                 um = (bay.a + bay.c) / 2.0
-                if b.id == BOOKSTORE_ID:
+                gq = cg.frame_at(cg_gate_s(cg))[0]
+                mx0, my0 = p0[0] + et[0] * um, p0[1] + et[1] * um
+                if b.id == BOOKSTORE_ID and math.hypot(mx0 - gq[0], my0 - gq[1]) < BOOKSTORE_R:
                     kind = "books"
                 else:
                     r = h("cgkind", *bay.key) * tot
