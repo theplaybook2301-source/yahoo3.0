@@ -80,6 +80,51 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Lights")
 	float LampLumens = 4000.f;
 
+	/** Do vat bo tron (Tools/make_city_props.py, tokyo_import.py gan). Co mesh thi khoi co ban cu an di nhung van giu
+	 *  va cham va tuong tac (bam E); thieu mesh nao thi phan do dung khoi cu. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	bool bUseRoundProps = true;
+
+	/** M_TokyoProp: Color, Color2, Roughness, Metallic, Kind (kieu be mat), Glow, GlowAtNight. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	TSoftObjectPtr<UMaterialInterface> PropMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> LampMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> VendingMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> PostBoxMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> LanternMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> ToriiMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> DoorMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> SignMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> StampStandMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> HachikoMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> MoyaiMesh;
+	/** Poster giay dan tuong (M_TokyoPoster, goc giay bay theo gio) - vi tri o "posters" trong file the gioi. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> PosterMesh;
+	/** Rem vai noren truoc quan nhau / quan an (M_TokyoCloth, lay theo gio). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props") TSoftObjectPtr<UStaticMesh> NorenMesh;
+
+	/** Phep quay/doi xung/ty le dua mesh glb ve truc the gioi (giong TokyoStreetDressing). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float MeshYaw = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float MeshMirrorY = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float MeshScale = 1.f;
+
+	/** Xa hon (cm) thi khong ve do vat nho / poster / rem (va cham van con). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float PropCullDistance = 22000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float DetailCullDistance = 7000.f;
+
+	/** Ty le cua quan an co rem noren (quan nhau luon co). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Round Props")
+	float NorenRestaurantChance = 0.45f;
+
 	static ATokyoCity* Get(const UObject* WorldContext);
 
 	/** Vat lieu mau (dung chung, co cache). Interior cung dung ham nay. */
@@ -114,8 +159,23 @@ private:
 	void BuildInfos();
 	void BuildLandmarks();
 	void BuildBounds();
+	void BuildPosters();
+	void BuildNoren();
 	void SpawnCars();
 	void UpdateLights();
+
+	/** Vat lieu M_TokyoProp (co cache); chua co thi dung Paint(). */
+	UMaterialInterface* PropPaint(const FLinearColor& Color, const FLinearColor& Color2, float Roughness, float Metallic,
+		float Kind, const FLinearColor& Glow = FLinearColor::Black, float GlowAtNight = 0.f);
+	/** Mesh bo tron neu duoc bat va nap duoc, nguoc lai nullptr (dung khoi cu). */
+	UStaticMesh* RoundMesh(const TSoftObjectPtr<UStaticMesh>& Mesh) const;
+	/** ISM chi de nhin (khong va cham), mang doi xung truc, vat lieu theo ten slot (khop mot phan, khong phan biet hoa thuong). */
+	UInstancedStaticMeshComponent* MakeVisual(UStaticMesh* Mesh, const TMap<FString, UMaterialInterface*>& SlotMaterials,
+		float CullDistance, bool bShadow = true);
+	/** Bien doi instance cho mesh glb: vi tri goc + quay yaw (+ nghieng roll) + offset theo huong yaw. */
+	FTransform PropXf(const FVector& Base, float Yaw, const FVector& Offset = FVector::ZeroVector, float Roll = 0.f) const;
+	/** An khoi co ban cu (van va cham / tuong tac). */
+	static void HideOld(UPrimitiveComponent* C);
 
 	struct FISMInfo
 	{
@@ -138,6 +198,10 @@ private:
 	TArray<FTokyoSpot> Parking;
 	TArray<FTokyoSpot> Stamps; // Variant = id dau
 	TArray<FTokyoInfo> Infos;  // "infos" trong file the gioi (Tools/center_gai_infra.py)
+	TArray<FTokyoSpot> Posters; // "posters": [X, Y, Z, yaw, o atlas, nghieng] (Tools/build_tiles.py)
+	TArray<float> PosterRoll;
+	UPROPERTY(Transient) TMap<uint32, TObjectPtr<UMaterialInstanceDynamic>> PropCache;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> PropBase;
 	FVector Spawn = FVector(0.f, 0.f, 120.f);
 	float SpawnYaw = 0.f;
 	FVector CarSpawn = FVector::ZeroVector;

@@ -75,6 +75,18 @@ namespace
 	TWeakObjectPtr<ATokyoCity> GCity;
 
 	const FLinearColor Vermilion(0.78f, 0.13f, 0.04f);
+
+	/** Doi sac do (do) va do sang (HSV) - mau thu hai cho mat bien pha mau. */
+	FLinearColor ShiftHue(const FLinearColor& C, float Deg, float Light)
+	{
+		FLinearColor HSV = C.LinearRGBToHSV();
+		HSV.R = FMath::Fmod(HSV.R + Deg + 360.f, 360.f);
+		HSV.B = FMath::Min(HSV.B * Light, 1.f);
+		return HSV.HSVToLinearRGB();
+	}
+
+	// Kieu be mat cua M_TokyoProp (tham so Kind)
+	constexpr float KPaint = 0.f, KPlastic = 1.f, KMetal = 2.f, KWood = 3.f, KStone = 4.f, KBronze = 5.f, KGlow = 6.f, KPaper = 7.f;
 }
 
 ATokyoCity::ATokyoCity()
@@ -96,6 +108,7 @@ ATokyoCity::ATokyoCity()
 
 	PaintMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoPaint.M_TokyoPaint")));
 	CarPaintMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoCarPaint.M_TokyoCarPaint")));
+	PropMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Tokyo/Materials/M_TokyoProp.M_TokyoProp")));
 }
 
 ATokyoCity* ATokyoCity::Get(const UObject* WorldContext)
@@ -162,6 +175,107 @@ UMaterialInterface* ATokyoCity::Paint(const FLinearColor& Color, float Roughness
 	MID->SetScalarParameterValue(TEXT("GlowAtNight"), GlowAtNight);
 	PaintCache.Add(Key, MID);
 	return MID;
+}
+
+UMaterialInterface* ATokyoCity::PropPaint(const FLinearColor& Color, const FLinearColor& Color2, float Roughness, float Metallic,
+	float Kind, const FLinearColor& Glow, float GlowAtNight)
+{
+	if (!PropBase)
+	{
+		PropBase = PropMaterial.IsNull() ? nullptr : PropMaterial.LoadSynchronous();
+		if (!PropBase)
+		{
+			return Paint(Color, Roughness, Metallic, Glow, GlowAtNight);
+		}
+	}
+	uint32 Key = HashCombine(GetTypeHash(Color), GetTypeHash(Color2));
+	Key = HashCombine(Key, GetTypeHash(Roughness));
+	Key = HashCombine(Key, GetTypeHash(Metallic));
+	Key = HashCombine(Key, GetTypeHash(Kind));
+	Key = HashCombine(Key, GetTypeHash(Glow));
+	Key = HashCombine(Key, GetTypeHash(GlowAtNight));
+	if (TObjectPtr<UMaterialInstanceDynamic>* Found = PropCache.Find(Key))
+	{
+		return Found->Get();
+	}
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(PropBase, this);
+	if (!MID)
+	{
+		return PropBase;
+	}
+	MID->SetVectorParameterValue(TEXT("Color"), Color);
+	MID->SetVectorParameterValue(TEXT("Color2"), Color2);
+	MID->SetScalarParameterValue(TEXT("Roughness"), Roughness);
+	MID->SetScalarParameterValue(TEXT("Metallic"), Metallic);
+	MID->SetScalarParameterValue(TEXT("Kind"), Kind);
+	MID->SetVectorParameterValue(TEXT("Glow"), Glow);
+	MID->SetScalarParameterValue(TEXT("GlowAtNight"), GlowAtNight);
+	PropCache.Add(Key, MID);
+	return MID;
+}
+
+UStaticMesh* ATokyoCity::RoundMesh(const TSoftObjectPtr<UStaticMesh>& Mesh) const
+{
+	return (bUseRoundProps && !Mesh.IsNull()) ? Mesh.LoadSynchronous() : nullptr;
+}
+
+UInstancedStaticMeshComponent* ATokyoCity::MakeVisual(UStaticMesh* Mesh, const TMap<FString, UMaterialInterface*>& SlotMaterials,
+	float CullDistance, bool bShadow)
+{
+	UInstancedStaticMeshComponent* C = NewObject<UInstancedStaticMeshComponent>(this);
+	C->SetupAttachment(RootComponent);
+	C->SetStaticMesh(Mesh);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetCanEverAffectNavigation(false);
+	C->SetCastShadow(bShadow);
+	C->SetCullDistances(0, FMath::RoundToInt(CullDistance));
+	// Doi xung truc nhap glb dat o component (giong TokyoStreetDressing) de moi instance co dinh thuc duong
+	C->SetRelativeScale3D(FVector(1.f, MeshMirrorY < 0.f ? -1.f : 1.f, 1.f));
+	TArray<FString> Keys;
+	SlotMaterials.GetKeys(Keys);
+	Keys.Sort([](const FString& A, const FString& B) { return A.Len() > B.Len(); });
+	const TArray<FStaticMaterial>& Slots = Mesh->GetStaticMaterials();
+	for (int32 i = 0; i < Slots.Num(); ++i)
+	{
+		const FString Name = Slots[i].MaterialSlotName.ToString();
+		const FString* Hit = Keys.FindByPredicate([&Name](const FString& K) { return Name.Equals(K, ESearchCase::IgnoreCase); });
+		if (!Hit)
+		{
+			Hit = Keys.FindByPredicate([&Name](const FString& K) { return Name.Contains(K, ESearchCase::IgnoreCase); });
+		}
+		if (Hit && SlotMaterials[*Hit])
+		{
+			C->SetMaterial(i, SlotMaterials[*Hit]);
+		}
+	}
+	C->RegisterComponent();
+	AddInstanceComponent(C);
+	ISMs.Add(C);
+	return C;
+}
+
+FTransform ATokyoCity::PropXf(const FVector& Base, float Yaw, const FVector& Offset, float Roll) const
+{
+	// dinh mesh * Scale(s, s*doixung, s) * Quay(MeshYaw) * Quay(yaw, nghieng) * dat vi tri; component da mang doi xung
+	const float Mirror = MeshMirrorY < 0.f ? -1.f : 1.f;
+	const FRotator Rot(0.f, Yaw, 0.f);
+	const FMatrix Desired =
+		FScaleMatrix(FVector(MeshScale, MeshScale * Mirror, MeshScale)) *
+		FRotationMatrix(FRotator(0.f, MeshYaw, 0.f)) *
+		FRotationMatrix(FRotator(0.f, Yaw, Roll)) *
+		FTranslationMatrix(Base + Rot.RotateVector(Offset));
+	return FTransform(Desired * FScaleMatrix(FVector(1.f, Mirror, 1.f)));
+}
+
+void ATokyoCity::HideOld(UPrimitiveComponent* C)
+{
+	if (C)
+	{
+		// chi an hinh: va cham va tia Visibility (bam E) giu nguyen
+		C->bAffectDistanceFieldLighting = false;
+		C->SetCastShadow(false);
+		C->SetHiddenInGame(true);
+	}
 }
 
 // ------------------------------------------------------------------ tai du lieu
@@ -234,6 +348,20 @@ bool ATokyoCity::LoadWorld()
 	ReadSpots(TEXT("postboxes"), PostBoxes);
 	ReadSpots(TEXT("parking"), Parking);
 	ReadSpots(TEXT("stamps"), Stamps);
+	// Poster giay dan tuong: [X, Y, Z, yaw, o atlas 0..7, nghieng (do)]
+	for (const TArray<double>& R : ReadRows(Json, TEXT("posters")))
+	{
+		if (R.Num() < 4)
+		{
+			continue;
+		}
+		FTokyoSpot S;
+		S.Location = FVector(R[0], R[1], R[2]);
+		S.Yaw = static_cast<float>(R[3]);
+		S.Variant = R.Num() > 4 ? static_cast<int32>(R[4]) : -1;
+		Posters.Add(S);
+		PosterRoll.Add(R.Num() > 5 ? static_cast<float>(R[5]) : 0.f);
+	}
 
 	// Diem xem thong tin: {"p": [X, Y, Z], "yaw": do, "box": [day, rong, cao], "name": "...", "text": "..."}
 	const TArray<TSharedPtr<FJsonValue>>* InfoArr = nullptr;
@@ -421,6 +549,91 @@ void ATokyoCity::BuildDoors()
 			Place(ToriiTop, Base, D.Yaw, G + FVector(0.f, 0.f, 447.f), FVector(44.f, 520.f, 16.f), i);
 		}
 	}
+
+	// ---- Mo hinh bo tron (cua kinh hai canh, hop den bien, den long, torii): khoi cu an di, van giu va cham + bam E
+	UStaticMesh* RDoor = RoundMesh(DoorMesh);
+	UStaticMesh* RSign = RoundMesh(SignMesh);
+	UStaticMesh* RLantern = RoundMesh(LanternMesh);
+	UStaticMesh* RTorii = RoundMesh(ToriiMesh);
+	if (!RDoor && !RSign && !RLantern && !RTorii)
+	{
+		return;
+	}
+	UMaterialInterface* AluM = PropPaint(FLinearColor(0.50f, 0.51f, 0.53f), FLinearColor(0.70f, 0.71f, 0.72f), 0.3f, 0.85f, KMetal);
+	UMaterialInterface* TrimM = PropPaint(FLinearColor(0.04f, 0.045f, 0.05f), FLinearColor(0.11f, 0.12f, 0.13f), 0.45f, 0.f, KPlastic);
+	UMaterialInterface* ChromeM = PropPaint(FLinearColor(0.62f, 0.63f, 0.64f), FLinearColor(0.82f, 0.82f, 0.83f), 0.22f, 1.f, KMetal);
+	UMaterialInterface* BlackM = PropPaint(FLinearColor(0.025f, 0.025f, 0.03f), FLinearColor(0.08f, 0.08f, 0.09f), 0.5f, 0.f, KPaint);
+	TArray<TArray<FTransform>> DoorXf, SignXf;
+	DoorXf.SetNum(NumPlaces);
+	SignXf.SetNum(NumPlaces);
+	TArray<FTransform> LanternXf, ToriiXf;
+	for (const FTokyoDoor& D : Doors)
+	{
+		if (D.Style == 1)
+		{
+			continue;
+		}
+		const int32 P = FMath::Clamp(static_cast<int32>(D.Place), 0, NumPlaces - 1);
+		DoorXf[P].Add(PropXf(D.Location, D.Yaw));
+		if (SignISM[P])
+		{
+			SignXf[P].Add(PropXf(D.Location, D.Yaw));
+		}
+		if (D.Place == ETokyoPlace::Izakaya)
+		{
+			LanternXf.Add(PropXf(D.Location, D.Yaw, FVector(40.f, 95.f, 215.f)));
+			LanternXf.Add(PropXf(D.Location, D.Yaw, FVector(40.f, -95.f, 215.f)));
+		}
+		if (D.Place == ETokyoPlace::Shrine)
+		{
+			ToriiXf.Add(PropXf(D.Location, D.Yaw, FVector(420.f, 0.f, 0.f)));
+		}
+	}
+	for (int32 P = 0; P < NumPlaces; ++P)
+	{
+		const FPlaceStyle S = StyleFor(static_cast<ETokyoPlace>(P));
+		if (RDoor && DoorXf[P].Num() > 0)
+		{
+			TMap<FString, UMaterialInterface*> M;
+			M.Add(TEXT("Door"), PropPaint(FLinearColor(0.03f, 0.04f, 0.05f), FLinearColor(0.05f, 0.06f, 0.07f), 0.08f, 0.f, KPlastic, S.Glow, 1.f));
+			M.Add(TEXT("Frame"), AluM);
+			M.Add(TEXT("Trim"), TrimM);
+			M.Add(TEXT("Metal"), ChromeM);
+			MakeVisual(RDoor, M, PropCullDistance)->AddInstances(DoorXf[P], false, false);
+			HideOld(DoorISM[P]);
+		}
+		if (RSign && SignXf[P].Num() > 0)
+		{
+			TMap<FString, UMaterialInterface*> M;
+			M.Add(TEXT("Sign"), PropPaint(S.Sign, ShiftHue(S.Sign, 18.f, 1.35f), 0.4f, 0.f, KPaper, S.Sign * 3.f, 1.f));
+			M.Add(TEXT("Trim"), TrimM);
+			MakeVisual(RSign, M, PropCullDistance)->AddInstances(SignXf[P], false, false);
+			HideOld(SignISM[P]);
+		}
+	}
+	if (RDoor)
+	{
+		HideOld(Frame);
+	}
+	if (RLantern && LanternXf.Num() > 0)
+	{
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Glow"), PropPaint(FLinearColor(0.70f, 0.07f, 0.035f), FLinearColor(0.92f, 0.30f, 0.09f), 0.6f, 0.f, KPaper,
+			FLinearColor(1.f, 0.25f, 0.08f) * 4.f, 1.f));
+		M.Add(TEXT("Trim"), BlackM);
+		MakeVisual(RLantern, M, PropCullDistance)->AddInstances(LanternXf, false, false);
+		HideOld(Lantern);
+	}
+	if (RTorii && ToriiXf.Num() > 0)
+	{
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Body"), PropPaint(FLinearColor(0.62f, 0.08f, 0.025f), FLinearColor(0.86f, 0.22f, 0.05f), 0.55f, 0.f, KPaint));
+		M.Add(TEXT("Trim"), BlackM);
+		MakeVisual(RTorii, M, PropCullDistance * 2.f)->AddInstances(ToriiXf, false, false);
+		HideOld(ToriiPost);
+		HideOld(ToriiBeam);
+		HideOld(ToriiTop);
+	}
 }
 
 void ATokyoCity::BuildLamps()
@@ -440,6 +653,27 @@ void ATokyoCity::BuildLamps()
 		Place(Pole, S.Location, S.Yaw, FVector(0.f, 0.f, 300.f), FVector(14.f, 14.f, 600.f), INDEX_NONE);
 		Place(Arm, S.Location, S.Yaw, FVector(60.f, 0.f, 592.f), FVector(120.f, 8.f, 8.f), INDEX_NONE);
 		Place(Head, S.Location, S.Yaw, FVector(110.f, 0.f, 585.f), FVector(50.f, 24.f, 12.f), INDEX_NONE);
+	}
+	// Cot den bo tron: chan de, than thon, canh tay cong, choa giot nuoc (khoi cu an di, cot cu van chan nguoi)
+	if (UStaticMesh* RLamp = RoundMesh(LampMesh))
+	{
+		TArray<FTransform> Xf;
+		for (const FTokyoSpot& S : LampSpots)
+		{
+			if (S.Variant != 1)
+			{
+				Xf.Add(PropXf(S.Location, S.Yaw));
+			}
+		}
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Pole"), PropPaint(FLinearColor(0.20f, 0.235f, 0.25f), FLinearColor(0.42f, 0.46f, 0.47f), 0.42f, 0.6f, KPaint));
+		M.Add(TEXT("Lamp"), PropPaint(FLinearColor(0.16f, 0.17f, 0.18f), FLinearColor(0.36f, 0.37f, 0.39f), 0.35f, 0.5f, KPaint));
+		M.Add(TEXT("Glow"), PropPaint(FLinearColor(0.95f, 0.93f, 0.88f), FLinearColor(1.f, 0.97f, 0.92f), 0.2f, 0.f, KGlow,
+			FLinearColor(1.f, 0.93f, 0.8f) * 12.f, 1.f));
+		MakeVisual(RLamp, M, PropCullDistance * 1.5f)->AddInstances(Xf, false, false);
+		HideOld(Pole);
+		HideOld(Arm);
+		HideOld(Head);
 	}
 
 	for (int32 i = 0; i < LightPoolSize; ++i)
@@ -479,6 +713,49 @@ void ATokyoCity::BuildStreetFurniture()
 		Place(Front, S.Location, S.Yaw, FVector(37.f, -8.f, 120.f), FVector(4.f, 80.f, 105.f), i);
 		Place(Slot, S.Location, S.Yaw, FVector(37.f, 0.f, 25.f), FVector(4.f, 70.f, 22.f), i);
 	}
+	if (UStaticMesh* RVend = RoundMesh(VendingMesh))
+	{
+		// than hai tong mau (Color -> Color2 tu duoi len), o kinh sang co 3 hang chai nhieu mau, nut sang, khay lay
+		const FLinearColor Body2[] =
+		{
+			FLinearColor(0.93f, 0.94f, 0.95f), FLinearColor(0.80f, 0.11f, 0.06f),
+			FLinearColor(0.13f, 0.36f, 0.72f), FLinearColor(0.17f, 0.53f, 0.30f)
+		};
+		const FLinearColor Body1[] =
+		{
+			FLinearColor(0.80f, 0.81f, 0.80f), FLinearColor(0.55f, 0.035f, 0.03f),
+			FLinearColor(0.05f, 0.16f, 0.48f), FLinearColor(0.05f, 0.32f, 0.16f)
+		};
+		constexpr int32 NumBody = UE_ARRAY_COUNT(Body1);
+		static_assert(UE_ARRAY_COUNT(Body2) == UE_ARRAY_COUNT(Body1), "Body1/Body2");
+		TArray<FTransform> Xf[NumBody];
+		for (const FTokyoSpot& S : Vending)
+		{
+			Xf[FMath::Abs(S.Variant) % NumBody].Add(PropXf(S.Location, S.Yaw));
+		}
+		for (int32 v = 0; v < NumBody; ++v)
+		{
+			if (Xf[v].Num() == 0)
+			{
+				continue;
+			}
+			TMap<FString, UMaterialInterface*> M;
+			M.Add(TEXT("Body"), PropPaint(Body1[v], Body2[v], 0.32f, 0.1f, KPlastic));
+			M.Add(TEXT("Panel"), PropPaint(FLinearColor(0.84f, 0.85f, 0.85f), FLinearColor(0.95f, 0.95f, 0.96f), 0.3f, 0.f, KPlastic));
+			M.Add(TEXT("Trim"), PropPaint(FLinearColor(0.04f, 0.045f, 0.05f), FLinearColor(0.11f, 0.12f, 0.13f), 0.45f, 0.f, KPlastic));
+			M.Add(TEXT("Glow"), PropPaint(FLinearColor(0.9f, 0.93f, 0.97f), FLinearColor(0.98f, 0.99f, 1.f), 0.15f, 0.f, KGlow,
+				FLinearColor(1.f, 1.f, 1.f) * 2.5f, 0.5f));
+			M.Add(TEXT("Metal"), PropPaint(FLinearColor(0.62f, 0.63f, 0.64f), FLinearColor(0.82f, 0.82f, 0.83f), 0.22f, 1.f, KMetal));
+			M.Add(TEXT("Sample"), PropPaint(FLinearColor::White, FLinearColor::White, 0.25f, 0.f, KPlastic));
+			MakeVisual(RVend, M, PropCullDistance)->AddInstances(Xf[v], false, false);
+		}
+		for (UInstancedStaticMeshComponent* B : Bodies)
+		{
+			HideOld(B);
+		}
+		HideOld(Front);
+		HideOld(Slot);
+	}
 
 	UInstancedStaticMeshComponent* Box = MakeISM(CylinderMesh, Paint(FLinearColor(0.75f, 0.05f, 0.04f), 0.35f, 0.1f), ETokyoUseKind::PostBox, true);
 	UInstancedStaticMeshComponent* Cap = MakeISM(CubeMesh, Paint(FLinearColor(0.75f, 0.05f, 0.04f), 0.35f, 0.1f), ETokyoUseKind::PostBox, true);
@@ -489,6 +766,22 @@ void ATokyoCity::BuildStreetFurniture()
 		Place(Box, S.Location, S.Yaw, FVector(0.f, 0.f, 60.f), FVector(55.f, 55.f, 120.f), i);
 		Place(Cap, S.Location, S.Yaw, FVector(0.f, 0.f, 124.f), FVector(62.f, 62.f, 10.f), i);
 		Place(Plate, S.Location, S.Yaw, FVector(27.f, 0.f, 95.f), FVector(3.f, 30.f, 14.f), i);
+	}
+	if (UStaticMesh* RBox = RoundMesh(PostBoxMesh))
+	{
+		TArray<FTransform> Xf;
+		for (const FTokyoSpot& S : PostBoxes)
+		{
+			Xf.Add(PropXf(S.Location, S.Yaw));
+		}
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Body"), PropPaint(FLinearColor(0.55f, 0.03f, 0.025f), FLinearColor(0.80f, 0.09f, 0.05f), 0.35f, 0.1f, KPaint));
+		M.Add(TEXT("Trim"), PropPaint(FLinearColor(0.025f, 0.025f, 0.03f), FLinearColor(0.08f, 0.08f, 0.09f), 0.5f, 0.f, KPaint));
+		M.Add(TEXT("Panel"), PropPaint(FLinearColor(0.86f, 0.86f, 0.84f), FLinearColor(0.95f, 0.95f, 0.93f), 0.5f, 0.f, KPaper));
+		MakeVisual(RBox, M, PropCullDistance)->AddInstances(Xf, false, false);
+		HideOld(Box);
+		HideOld(Cap);
+		HideOld(Plate);
 	}
 }
 
@@ -506,6 +799,25 @@ void ATokyoCity::BuildStamps()
 		Place(Post, S.Location, S.Yaw, FVector(-22.f, 0.f, 120.f), FVector(8.f, 8.f, 240.f), i);
 		Place(Board, S.Location, S.Yaw, FVector(-22.f, 0.f, 230.f), FVector(6.f, 80.f, 55.f), i);
 		Place(Stamp, S.Location, S.Yaw, FVector(8.f, 15.f, 98.f), FVector(8.f, 8.f, 12.f), i);
+	}
+	if (UStaticMesh* RStand = RoundMesh(StampStandMesh))
+	{
+		TArray<FTransform> Xf;
+		for (const FTokyoSpot& S : Stamps)
+		{
+			Xf.Add(PropXf(S.Location, S.Yaw));
+		}
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Wood"), PropPaint(FLinearColor(0.30f, 0.17f, 0.08f), FLinearColor(0.52f, 0.32f, 0.16f), 0.6f, 0.f, KWood));
+		M.Add(TEXT("Trim"), PropPaint(FLinearColor(0.04f, 0.045f, 0.05f), FLinearColor(0.11f, 0.12f, 0.13f), 0.45f, 0.f, KPlastic));
+		M.Add(TEXT("Pole"), PropPaint(FLinearColor(0.22f, 0.23f, 0.24f), FLinearColor(0.40f, 0.41f, 0.42f), 0.45f, 0.6f, KPaint));
+		M.Add(TEXT("Glow"), PropPaint(FLinearColor(0.8f, 0.1f, 0.07f), FLinearColor(0.95f, 0.35f, 0.12f), 0.4f, 0.f, KPaper,
+			FLinearColor(1.f, 0.2f, 0.1f) * 2.f, 0.6f));
+		MakeVisual(RStand, M, PropCullDistance)->AddInstances(Xf, false, false);
+		HideOld(Table);
+		HideOld(Post);
+		HideOld(Board);
+		HideOld(Stamp);
 	}
 }
 
@@ -536,6 +848,10 @@ void ATokyoCity::BuildLandmarks()
 	UMaterialInterface* Bronze = Paint(FLinearColor(0.28f, 0.19f, 0.11f), 0.35f, 0.9f);
 	UMaterialInterface* Stone = Paint(FLinearColor(0.48f, 0.47f, 0.45f), 0.9f);
 	UMaterialInterface* Dark = Paint(FLinearColor(0.08f, 0.08f, 0.08f), 0.7f);
+	UStaticMesh* RDog = RoundMesh(HachikoMesh);
+	UStaticMesh* RHead = RoundMesh(MoyaiMesh);
+	TArray<UPrimitiveComponent*> DogParts, HeadParts;
+	TArray<FTransform> DogXf, HeadXf;
 	for (const FTokyoSpot& S : Stamps)
 	{
 		if (S.Variant == 1)
@@ -543,16 +859,17 @@ void ATokyoCity::BuildLandmarks()
 			// Tuong cho ngoi canh dieu (khong phai ban sao tac pham that), dat sau ban dong dau.
 			const FVector B = S.Location + FRotator(0.f, S.Yaw, 0.f).RotateVector(FVector(-230.f, 0.f, 0.f));
 			const float Y = S.Yaw;
-			AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 70.f), FVector(170.f, 110.f, 140.f), Stone);
-			AddPart(CubeMesh, B, Y, FVector(-18.f, 0.f, 166.f), FVector(60.f, 40.f, 52.f), Bronze);
-			AddPart(CubeMesh, B, Y, FVector(18.f, 0.f, 188.f), FVector(34.f, 38.f, 66.f), Bronze, FRotator(-15.f, 0.f, 0.f));
-			AddPart(CubeMesh, B, Y, FVector(34.f, 0.f, 232.f), FVector(36.f, 30.f, 30.f), Bronze);
-			AddPart(CubeMesh, B, Y, FVector(58.f, 0.f, 226.f), FVector(20.f, 16.f, 14.f), Bronze);
-			AddPart(ConeMesh, B, Y, FVector(28.f, -10.f, 252.f), FVector(10.f, 8.f, 16.f), Bronze);
-			AddPart(ConeMesh, B, Y, FVector(28.f, 10.f, 252.f), FVector(10.f, 8.f, 16.f), Bronze);
-			AddPart(CubeMesh, B, Y, FVector(32.f, -12.f, 160.f), FVector(10.f, 10.f, 42.f), Bronze);
-			AddPart(CubeMesh, B, Y, FVector(32.f, 12.f, 160.f), FVector(10.f, 10.f, 42.f), Bronze);
-			AddPart(CubeMesh, B, Y, FVector(-52.f, 0.f, 150.f), FVector(22.f, 6.f, 6.f), Bronze, FRotator(30.f, 0.f, 0.f));
+			DogXf.Add(PropXf(B, Y));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 70.f), FVector(170.f, 110.f, 140.f), Stone));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(-18.f, 0.f, 166.f), FVector(60.f, 40.f, 52.f), Bronze));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(18.f, 0.f, 188.f), FVector(34.f, 38.f, 66.f), Bronze, FRotator(-15.f, 0.f, 0.f)));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(34.f, 0.f, 232.f), FVector(36.f, 30.f, 30.f), Bronze));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(58.f, 0.f, 226.f), FVector(20.f, 16.f, 14.f), Bronze));
+			DogParts.Add(AddPart(ConeMesh, B, Y, FVector(28.f, -10.f, 252.f), FVector(10.f, 8.f, 16.f), Bronze));
+			DogParts.Add(AddPart(ConeMesh, B, Y, FVector(28.f, 10.f, 252.f), FVector(10.f, 8.f, 16.f), Bronze));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(32.f, -12.f, 160.f), FVector(10.f, 10.f, 42.f), Bronze));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(32.f, 12.f, 160.f), FVector(10.f, 10.f, 42.f), Bronze));
+			DogParts.Add(AddPart(CubeMesh, B, Y, FVector(-52.f, 0.f, 150.f), FVector(22.f, 6.f, 6.f), Bronze, FRotator(30.f, 0.f, 0.f)));
 		}
 		else if (S.Variant == 2)
 		{
@@ -560,14 +877,97 @@ void ATokyoCity::BuildLandmarks()
 			// (Dau #3 Center Gai: cong vom dung theo anh that nam trong o ban do - Tools/center_gai.py.)
 			const FVector B = S.Location + FRotator(0.f, S.Yaw, 0.f).RotateVector(FVector(-250.f, 0.f, 0.f));
 			const float Y = S.Yaw;
-			AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 20.f), FVector(140.f, 150.f, 40.f), Stone);
-			AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 160.f), FVector(100.f, 120.f, 240.f), Stone);
-			AddPart(CubeMesh, B, Y, FVector(60.f, 0.f, 165.f), FVector(30.f, 28.f, 80.f), Stone);
-			AddPart(CubeMesh, B, Y, FVector(52.f, -26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark);
-			AddPart(CubeMesh, B, Y, FVector(52.f, 26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark);
-			AddPart(CubeMesh, B, Y, FVector(52.f, 0.f, 105.f), FVector(6.f, 50.f, 10.f), Dark);
+			HeadXf.Add(PropXf(B, Y));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 20.f), FVector(140.f, 150.f, 40.f), Stone));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(0.f, 0.f, 160.f), FVector(100.f, 120.f, 240.f), Stone));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(60.f, 0.f, 165.f), FVector(30.f, 28.f, 80.f), Stone));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(52.f, -26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(52.f, 26.f, 215.f), FVector(6.f, 22.f, 12.f), Dark));
+			HeadParts.Add(AddPart(CubeMesh, B, Y, FVector(52.f, 0.f, 105.f), FVector(6.f, 50.f, 10.f), Dark));
 		}
 	}
+	// Tuong dieu khac muot (SDF): cho ngoi cach dieu bang dong co gi xanh, dau da Moyai cach dieu; khoi cu an, van chan
+	if (RDog && DogXf.Num() > 0)
+	{
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Bronze"), PropPaint(FLinearColor(0.20f, 0.13f, 0.07f), FLinearColor(0.36f, 0.25f, 0.14f), 0.38f, 0.9f, KBronze));
+		M.Add(TEXT("Stone"), PropPaint(FLinearColor(0.40f, 0.39f, 0.37f), FLinearColor(0.58f, 0.56f, 0.53f), 0.85f, 0.f, KStone));
+		MakeVisual(RDog, M, PropCullDistance * 2.f)->AddInstances(DogXf, false, false);
+		for (UPrimitiveComponent* C : DogParts)
+		{
+			HideOld(C);
+		}
+	}
+	if (RHead && HeadXf.Num() > 0)
+	{
+		TMap<FString, UMaterialInterface*> M;
+		M.Add(TEXT("Stone"), PropPaint(FLinearColor(0.36f, 0.35f, 0.32f), FLinearColor(0.55f, 0.53f, 0.48f), 0.9f, 0.f, KStone));
+		M.Add(TEXT("Plinth"), PropPaint(FLinearColor(0.45f, 0.44f, 0.42f), FLinearColor(0.60f, 0.59f, 0.57f), 0.85f, 0.f, KStone));
+		MakeVisual(RHead, M, PropCullDistance * 2.f)->AddInstances(HeadXf, false, false);
+		for (UPrimitiveComponent* C : HeadParts)
+		{
+			HideOld(C);
+		}
+	}
+}
+
+void ATokyoCity::BuildPosters()
+{
+	UStaticMesh* RPoster = RoundMesh(PosterMesh);
+	if (!RPoster || Posters.Num() == 0)
+	{
+		return;
+	}
+	// Giay (slot Poster) giu M_TokyoPoster gan luc nhap; bang dinh mau giay ngam vang
+	TMap<FString, UMaterialInterface*> M;
+	M.Add(TEXT("Tape"), PropPaint(FLinearColor(0.86f, 0.84f, 0.74f), FLinearColor(0.95f, 0.94f, 0.88f), 0.6f, 0.f, KPaper));
+	UInstancedStaticMeshComponent* C = MakeVisual(RPoster, M, DetailCullDistance, true);
+	// So lieu tung instance 0 = o atlas (M_TokyoPoster: PerInstanceCustomData 0; am = chon ngau nhien)
+	C->SetNumCustomDataFloats(1);
+	TArray<FTransform> Xf;
+	Xf.Reserve(Posters.Num());
+	for (int32 i = 0; i < Posters.Num(); ++i)
+	{
+		Xf.Add(PropXf(Posters[i].Location, Posters[i].Yaw, FVector::ZeroVector, PosterRoll.IsValidIndex(i) ? PosterRoll[i] : 0.f));
+	}
+	C->AddInstances(Xf, false, false);
+	for (int32 i = 0; i < Posters.Num(); ++i)
+	{
+		C->SetCustomDataValue(i, 0, static_cast<float>(Posters[i].Variant), false);
+	}
+	C->MarkRenderStateDirty();
+}
+
+void ATokyoCity::BuildNoren()
+{
+	UStaticMesh* RNoren = RoundMesh(NorenMesh);
+	if (!RNoren)
+	{
+		return;
+	}
+	TArray<FTransform> Xf;
+	for (const FTokyoDoor& D : Doors)
+	{
+		if (D.Style == 1)
+		{
+			continue;
+		}
+		const bool bIzakaya = D.Place == ETokyoPlace::Izakaya;
+		const float Roll01 = static_cast<float>(static_cast<uint32>(D.Seed) * 2654435761u >> 8) / 16777216.f;
+		if (bIzakaya || (D.Place == ETokyoPlace::Restaurant && Roll01 < NorenRestaurantChance))
+		{
+			Xf.Add(PropXf(D.Location, D.Yaw));
+		}
+	}
+	if (Xf.Num() == 0)
+	{
+		return;
+	}
+	// Vai (slot Cloth) giu M_TokyoCloth gan luc nhap; thanh tre va moc
+	TMap<FString, UMaterialInterface*> M;
+	M.Add(TEXT("Wood"), PropPaint(FLinearColor(0.42f, 0.30f, 0.14f), FLinearColor(0.62f, 0.48f, 0.26f), 0.6f, 0.f, KWood));
+	M.Add(TEXT("Trim"), PropPaint(FLinearColor(0.025f, 0.025f, 0.03f), FLinearColor(0.08f, 0.08f, 0.09f), 0.5f, 0.f, KPaint));
+	MakeVisual(RNoren, M, DetailCullDistance, true)->AddInstances(Xf, false, false);
 }
 
 void ATokyoCity::SpawnCars()
@@ -662,6 +1062,8 @@ void ATokyoCity::BeginPlay()
 	BuildStamps();
 	BuildInfos();
 	BuildLandmarks();
+	BuildPosters();
+	BuildNoren();
 	BuildBounds();
 	SpawnCars();
 }

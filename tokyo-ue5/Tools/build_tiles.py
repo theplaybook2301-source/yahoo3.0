@@ -1374,6 +1374,47 @@ def main():
     print(f"Cua: {len(doors)} (bo qua {skipped} nha bi cac nha khac bao kin; Center Gai {len(cg_rows)} cua hang, "
           f"thay {n_cg_replaced} cua chung)")
     n_canopy = facade.entrances(door_spots, SIDEWALK_H)
+
+    # ---- poster giay dan tuong canh cua (ATokyoCity dat City_Poster, M_TokyoPoster: giay, nep nhan, goc bay theo gio)
+    # Chi dan tren doan tuong lien (ca hai mep poster deu nam tren canh tuong cua chinh toa do, phia ngoai khong co nha),
+    # cach cua 0,95 - 2,2 m, tam cao 1,42 m; nghieng nhe +-2,5 do nhu dan tay. So ngau nhien rieng: khong doi du lieu cu.
+    posters = []
+    prnd = np.random.default_rng(2026)
+    poster_rate = {1: 0.5, 2: 0.45, 3: 0.65, 4: 0.6, 5: 0.5, 10: 0.18}
+    for (x, y, nx, ny, b) in door_spots:
+        if prnd.random() > poster_rate.get(b.place, 0.0):
+            continue
+        tx, ty = -ny, nx
+        edge_ring = orient(b.poly, 1.0).exterior
+        first = int(prnd.choice([-1, 1]))
+
+        def wall_ok(s, side):
+            for ds in (-0.26, 0.0, 0.26):
+                px, py = x + tx * (s + ds) * side, y + ty * (s + ds) * side
+                if edge_ring.distance(Point(px, py)) > 0.06 or not b.poly.contains(Point(px - nx * 0.08, py - ny * 0.08)):
+                    return False
+                for j in bld_tree.query(Point(px + nx * 0.25, py + ny * 0.25), predicate="intersects"):
+                    if bld_polys[int(j)] is not b.poly:
+                        return False
+            return True
+
+        def add_poster(s, side):
+            px, py = x + tx * s * side, y + ty * s * side
+            X, Y = ue_xy(px - nx * 0.02, py - ny * 0.02)
+            z = 0.0 if road_area.contains(Point(px + nx * 0.3, py + ny * 0.3)) else SIDEWALK_H
+            posters.append([X, Y, round((z + 1.42) * 100.0, 1), ue_yaw(nx, ny), int(prnd.integers(0, 8)),
+                            round(float(prnd.uniform(-2.5, 2.5)), 2)])
+
+        s1 = 0.95 + prnd.random() * 0.45
+        s2 = 1.62 + prnd.random() * 0.4
+        want2 = prnd.random() < 0.35
+        for side in (first, -first):
+            if wall_ok(s1, side):
+                add_poster(s1, side)
+                if want2 and wall_ok(s2, side):
+                    add_poster(s2, side)
+                break
+    print(f"Poster dan tuong: {len(posters)}")
     print(f"Mai dua loi vao van phong / nha ga: {n_canopy}")
 
     # ---- khong gian trong (via he) de dat do vat
@@ -1781,6 +1822,7 @@ def main():
         "car_spawn": car_spawn or [*ue_xy(scramble_xy[0] + 20.0, scramble_xy[1]), 0.0],
         "scramble": [*ue_xy(*scramble_xy)],
         "trees": tree_rows,
+        "posters": posters,
         "buses": bus_rows,
         "screens": screen_rows,
         "infos": cg.info_rows(ue_xy, ue_yaw),
@@ -1793,7 +1835,7 @@ def main():
             "facade_modules": len(facade.rows), "blade_signs": n_blade, "wall_signs": n_wsign,
             "roof_signs": n_rsign, "screens": len(screen_rows), "poles": n_poles, "wire_spans": n_spans,
             "signal_heads": n_heads, "guard_rails": n_rails, "tactile": n_tactile, "manholes": n_manhole,
-            "trees": len(tree_rows), "buses": len(bus_rows), **cg_stats,
+            "trees": len(tree_rows), "buses": len(bus_rows), "posters": len(posters), **cg_stats,
         },
     }
     os.makedirs(os.path.dirname(a.world), exist_ok=True)

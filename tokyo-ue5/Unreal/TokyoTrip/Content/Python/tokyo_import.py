@@ -53,6 +53,11 @@ SLOTS = ("Facade", "Roof", "Road", "Sidewalk", "Curb", "Footway", "Park", "Rail"
          "CGBrick", "CGPaver", "CGSign", "CGShop")   # 4 slot cuoi: pho Center Gai (Tools/center_gai*.py)
 PROP_SLOTS = ("Bark", "Leaves", "CarPaint", "Glass", "Tire", "Trim", "Light", "Rain")
 PROPS = ("Tree_Keyaki", "Tree_Ginkgo", "Tree_Maple", "Bus", "RainCylinder")
+# Do vat thanh pho bo tron (Tools/make_city_props.py) thay khoi co ban cua ATokyoCity; thieu file thi C++ dung khoi cu.
+CITY_PROPS = ("City_Lamp", "City_Vending", "City_PostBox", "City_Lantern", "City_Torii", "City_Door", "City_Sign",
+              "City_StampStand", "City_Hachiko", "City_Moyai", "City_Poster", "City_Noren")
+CITY_SLOTS = ("Pole", "Lamp", "Glow", "Body", "Panel", "Trim", "Metal", "Sample", "Frame", "Door", "Sign", "Wood",
+              "Bronze", "Stone", "Plinth", "Tape", "Poster", "Cloth")
 # Mo-dun chi tiet mat tien (Tools/make_props.py -> MapData/Facade/*.glb, danh sach trong shibuya_facade.json)
 FACADE_DIR = ROOT + "/Facade"
 FACADE_SLOTS = ("Metal", "Concrete", "Trim", "Awning")
@@ -169,6 +174,8 @@ TEXTURES = {
     "T_CGSigns_C": "color", "T_CGSigns_E": "gray",
     # mat tien cua hang Center Gai: noi that theo loai cua hang, lop ke truoc, bien ten, vai, decal (Tools/cg_shop_art.py)
     "T_CGShop_C": "color", "T_CGShop_E": "gray",
+    # poster giay dan tuong tu ve (Tools/make_posters.py)
+    "T_Posters_C": "color",
 }
 
 TC = unreal.TextureCompressionSettings
@@ -685,6 +692,318 @@ def make_paint(mpc, tx):
     return b.finish(("used_with_instanced_static_meshes", "used_with_skeletal_mesh"))
 
 
+# ---- Do vat thanh pho bo tron (Tools/make_city_props.py): vat lieu co van that, khong phang ---------------
+# M_TokyoProp: Color/Color2 (tron theo UV1.y, >= 2: bang 8 mau chai nuoc), Roughness, Metallic, Kind, Glow, GlowAtNight.
+# UV0 = met tren be mat, UV1.x = AO nuong san. Kind: 0 son tren kim loai (vo cam, vet xuoc lo kim loai, vet chay ban),
+# 1 nhua, 2 kim loai chai xuoc / nhom, 3 go (van go, lo tho), 4 da (hat, ro, loang), 5 dong (gi xanh trong khe va mat
+# tren, cho hay so vao bong), 6 tam tan sang (den), 7 giay / vai (soi, det). Van nho tat dan ngoai ~14 m (khong nhieu).
+PROPLIB = r"""
+struct TKProp
+{
+    float H(float2 p)
+    {
+        float3 p3 = frac(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return frac((p3.x + p3.y) * p3.z);
+    }
+    float VN(float2 p)
+    {
+        float2 i = floor(p);
+        float2 f = frac(p);
+        float2 u = f * f * (3.0 - 2.0 * f);
+        float a = H(i);
+        float b = H(i + float2(1.0, 0.0));
+        float c = H(i + float2(0.0, 1.0));
+        float d = H(i + float2(1.0, 1.0));
+        return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    }
+    float FBM(float2 p)
+    {
+        float s = 0.0;
+        float a = 0.5;
+        for (int k = 0; k < 4; k++)
+        {
+            s += a * VN(p);
+            p = p * 2.03 + float2(17.1, 9.7);
+            a *= 0.5;
+        }
+        return s;
+    }
+    float Ridge(float2 p)
+    {
+        return 1.0 - abs(VN(p) * 2.0 - 1.0);
+    }
+    // Do cao van be mat: hai lop nhieu (ty le theo truc rieng) + vong van go + soi det; trong so theo Kind
+    float Height(float2 p, float4 sc, float4 w)
+    {
+        float r = w.x * VN(p * sc.xy) + w.y * VN(p * sc.zw);
+        float g = frac((p.y * 0.6 + VN(p * float2(2.0, 0.5)) * 0.8) * 26.0);
+        r += w.z * smoothstep(0.0, 0.5, g) * smoothstep(1.0, 0.6, g);
+        r += w.w * (0.5 + 0.5 * sin(p.x * 691.15) * sin(p.y * 691.15));
+        return r;
+    }
+};
+TKProp tp;
+"""
+
+PROPPAINT = LIB + PROPLIB + r"""
+float ao = saturate(UV1.x);
+float t = UV1.y;
+float k = clamp(floor(Kind + 0.5), 0.0, 7.0);
+float3 PAL[8] = { float3(0.80, 0.10, 0.06), float3(0.95, 0.62, 0.08), float3(0.10, 0.42, 0.80), float3(0.18, 0.55, 0.20),
+                  float3(0.92, 0.92, 0.88), float3(0.55, 0.20, 0.62), float3(0.06, 0.06, 0.07), float3(0.85, 0.40, 0.55) };
+float3 c = t >= 1.5 ? PAL[(int)clamp(floor(t) - 2.0, 0.0, 7.0)] * (0.85 + 0.3 * frac(t)) : lerp(Color.rgb, Color2.rgb, saturate(t));
+float dist = length(Pc) * 0.01;
+float fine = saturate(1.0 - dist / 14.0);
+float2 p = UV + InstRnd * 13.7;
+float e = 0.0015;
+float4 KS[8] = { float4(90.0, 90.0, 31.0, 31.0), float4(140.0, 140.0, 45.0, 45.0), float4(900.0, 6.0, 300.0, 3.0),
+                 float4(260.0, 12.0, 40.0, 3.0), float4(9.0, 9.0, 80.0, 80.0), float4(14.0, 14.0, 37.0, 37.0),
+                 float4(220.0, 220.0, 60.0, 60.0), float4(380.0, 70.0, 60.0, 60.0) };
+float4 KW[8] = { float4(0.6, 0.4, 0.0, 0.0), float4(0.5, 0.5, 0.0, 0.0), float4(0.8, 0.2, 0.0, 0.0), float4(0.2, 0.1, 0.7, 0.0),
+                 float4(0.6, 0.4, 0.0, 0.0), float4(0.65, 0.35, 0.0, 0.0), float4(0.7, 0.3, 0.0, 0.0), float4(0.25, 0.25, 0.0, 0.5) };
+float4 ksc = KS[(int)k];
+float4 kw = KW[(int)k];
+float h0 = tp.Height(p, ksc, kw);
+float hx = tp.Height(p + float2(e, 0.0), ksc, kw);
+float hy = tp.Height(p + float2(0.0, e), ksc, kw);
+float SK[8] = { 0.8, 0.4, 0.35, 2.5, 4.0, 3.0, 0.3, 1.0 };
+float str = SK[(int)k] * fine;
+float3 n = normalize(float3(-(hx - h0) * str, -(hy - h0) * str, 1.0));
+float n1 = tp.VN(p * 3.0);
+float n2 = tp.VN(p * 23.0);
+float3 alb = c * (0.95 + 0.1 * n1);
+float rough = Roughness;
+float metal = Metallic;
+float up = saturate(Nw.z);
+if (k < 0.5)
+{
+    float scr = step(0.93, tp.VN(float2(p.x * 260.0, p.y * 9.0))) * fine * (0.4 + 0.6 * n1);
+    float streak = smoothstep(0.55, 0.9, tp.VN(float2(p.x * 16.0, p.y * 1.2))) * (1.0 - up) * 0.5;
+    alb = lerp(alb, float3(0.32, 0.31, 0.30), scr * 0.6);
+    metal = lerp(metal, 1.0, scr * 0.6);
+    alb *= 1.0 - 0.18 * streak;
+    rough = rough + 0.1 * (n2 - 0.5) + 0.12 * streak;
+}
+else if (k < 1.5)
+{
+    rough = rough + 0.08 * (n2 - 0.5) + 0.1 * (1.0 - ao);
+}
+else if (k < 2.5)
+{
+    float br = lerp(0.5, tp.VN(float2(p.x * 600.0, p.y * 4.0)), fine);
+    alb *= 0.9 + 0.2 * br;
+    rough = rough + 0.12 * (br - 0.5) + 0.06 * n1;
+}
+else if (k < 3.5)
+{
+    alb = lerp(alb * 0.62, alb * 1.08, h0);
+    rough = rough + 0.15 * (1.0 - h0);
+}
+else if (k < 4.5)
+{
+    float fl = tp.H(floor(p * 260.0));
+    alb *= 0.82 + 0.3 * n1 + 0.25 * (fl - 0.5) * fine;
+    alb = lerp(alb, alb * float3(1.05, 0.98, 0.9), tp.VN(p * 1.3));
+    rough = rough + 0.1 * (fl - 0.5);
+}
+else if (k < 5.5)
+{
+    float pat = saturate((1.0 - ao) * 1.6 + up * 0.5 * tp.FBM(p * 6.0)
+                         + smoothstep(0.6, 0.9, tp.VN(float2(p.x * 12.0, p.y * 1.5))) * 0.35 - 0.25);
+    pat = saturate(pat * (0.7 + 0.6 * tp.FBM(p * 11.0)));
+    float3 verd = lerp(float3(0.16, 0.36, 0.30), float3(0.30, 0.48, 0.40), n2);
+    float polish = smoothstep(0.9, 1.0, ao) * (1.0 - up) * 0.35;
+    alb = lerp(alb, Color2.rgb * 1.35, polish);
+    alb = lerp(alb, verd, pat);
+    metal = lerp(metal, 0.0, pat);
+    rough = lerp(rough, 0.75, pat);
+}
+else if (k < 6.5)
+{
+    rough = rough + 0.05 * n2;
+}
+else
+{
+    float fib = lerp(0.5, tp.VN(float2(p.x * 380.0, p.y * 70.0)), fine);
+    alb *= 0.93 + 0.1 * fib + 0.05 * n1;
+    rough = rough + 0.15;
+}
+alb *= lerp(0.38, 1.0, ao);
+float dustK = (k > 5.5 && k < 6.5) ? 0.0 : 1.0;
+alb = lerp(alb, float3(0.42, 0.40, 0.36), up * up * 0.16 * tp.FBM(p * 4.0) * dustK);
+rough = saturate(rough);
+float spec = 0.5;
+float poro = (k > 2.5 && k < 4.5) ? 0.6 : ((k > 6.5) ? 0.8 : 0.1);
+tk.Wet(alb, rough, n, spec, poro, Wetness, 0.0, float2(0.0, 0.0));
+float3 glow = Glow.rgb * GlowScale * lerp(1.0, Night, saturate(GlowAtNight)) * lerp(0.6, 1.0, ao);
+if (k > 5.5 && k < 6.5) glow *= 0.85 + 0.3 * tp.VN(p * 30.0);
+if (k > 6.5) glow *= 0.8 + 0.4 * lerp(0.5, tp.VN(float2(p.x * 380.0, p.y * 70.0)), fine);
+float3 oBase = saturate(alb);
+float oRough = rough;
+float oMetal = saturate(metal);
+float3 oNormal = n;
+float oAO = ao;
+float oSpec = spec;
+float3 oEmissive = glow;
+"""
+
+
+def make_prop(mpc, tx):
+    b = MatBuilder("M_TokyoProp", mpc, tx)
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Nw", b.vertex_normal()), ("Pc", b.camera_relative_position()),
+           ("InstRnd", b.instance_random()), ("Color", b.vector("Color", (0.5, 0.5, 0.5))),
+           ("Color2", b.vector("Color2", (0.4, 0.4, 0.4))), ("Roughness", b.scalar("Roughness", 0.5)),
+           ("Metallic", b.scalar("Metallic", 0.0)), ("Kind", b.scalar("Kind", 0.0)),
+           ("Glow", b.vector("Glow", (0.0, 0.0, 0.0))), ("GlowAtNight", b.scalar("GlowAtNight", 0.0)),
+           ("GlowScale", b.scalar("GlowScale", 50.0)), ("Night", b.mpc_param("Night")), ("Wetness", b.mpc_param("Wetness"))]
+    b.shade("Prop", PROPPAINT, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
+                                     ("oMetal", MP.MP_METALLIC, 1), ("oNormal", MP.MP_NORMAL, 3),
+                                     ("oAO", MP.MP_AMBIENT_OCCLUSION, 1), ("oSpec", MP.MP_SPECULAR, 1),
+                                     ("oEmissive", MP.MP_EMISSIVE_COLOR, 3)])
+    return b.finish(("used_with_instanced_static_meshes", "used_with_nanite"))
+
+
+# ---- Poster giay dan tuong: o atlas theo PerInstanceCustomData 0 (C++ dat tu "posters"; am/thieu = PerInstanceRandom), soi giay, nep nhan, phai nang, ban, mep rach (masked),
+# goc duoi bay phan phat theo gio (WPO doc phap tuyen, UV1.x = do tu do cua giay: 0 o mep dan bang dinh)
+POSTER_UV = r"""
+float cell = CellData >= -0.5 ? clamp(floor(CellData + 0.5), 0.0, 7.0) : floor(InstRnd * 7.999);
+float2 c = float2(fmod(cell, 4.0), floor(cell / 4.0));
+float2 uv = saturate(UV) * 0.985 + 0.0075;
+return (c + uv) * float2(0.25, 0.5);
+"""
+
+POSTER = LIB + PROPLIB + r"""
+float dist = length(Pc) * 0.01;
+float fine = saturate(1.0 - dist / 10.0);
+float2 p = UV * float2(0.45, 0.90) + InstRnd * 7.3;
+float fade = 0.25 + 0.6 * frac(InstRnd * 13.1);
+float age = frac(InstRnd * 5.7);
+float3 col = PC;
+float l = tk.Luma(col);
+col = lerp(col, lerp(float3(l, l, l), float3(0.85, 0.80, 0.68) * (0.5 + 0.5 * l), 0.5), fade * 0.55);
+col = lerp(col, float3(0.93, 0.91, 0.85), fade * 0.18);
+float fib = tp.VN(float2(p.x * 420.0, p.y * 90.0));
+float cr = tp.Ridge(p * 11.0) * 0.6 + tp.Ridge(p * 23.0 + 3.1) * 0.4;
+float crease = smoothstep(0.82, 0.98, cr) * (0.3 + 0.7 * age);
+col *= 0.94 + 0.08 * lerp(0.5, fib, fine);
+col *= 1.0 - 0.10 * crease;
+float2 d2 = min(UV, 1.0 - UV);
+float edge = min(d2.x, d2.y);
+float dirt = (1.0 - smoothstep(0.0, 0.08, edge)) * 0.25 + smoothstep(0.6, 0.95, tp.VN(float2(p.x * 9.0, p.y * 0.8))) * 0.18 * age;
+col *= 1.0 - dirt;
+float torn = 0.004 + (0.012 + 0.03 * age * age) * tp.FBM(UV * float2(22.0, 11.0) + InstRnd * 31.0);
+float mask = step(torn, edge);
+float corner = length((UV - float2(1.0, 1.0)) * float2(1.0, 0.5));
+mask *= step(0.12 * age * age + 0.02 * tp.VN(UV * 40.0), corner);
+float e = 0.002;
+float2 px = p + float2(e, 0.0);
+float2 py = p + float2(0.0, e);
+float hx = tp.Ridge(px * 11.0) * 0.6 + tp.Ridge(px * 23.0 + 3.1) * 0.4;
+float hy = tp.Ridge(py * 11.0) * 0.6 + tp.Ridge(py * 23.0 + 3.1) * 0.4;
+float str = (0.6 + 1.4 * age) * fine * 8.0;
+float3 n = normalize(float3(-(hx - cr) * str, -(hy - cr) * str, 1.0));
+float rough = 0.72 + 0.1 * fib;
+float spec = 0.4;
+tk.Wet(col, rough, n, spec, 0.9, Wetness * 1.2, 0.0, float2(0.0, 0.0));
+float3 oBase = col;
+float oRough = rough;
+float3 oNormal = n;
+float oSpec = spec;
+float oMask = mask;
+"""
+
+POSTER_WPO = r"""
+float w = UV1.x;
+float ph = InstRnd * 6.2832;
+float gust = 0.5 + 0.5 * sin(TimeS * 0.43 + ph) * sin(TimeS * 0.29 + ph * 1.7);
+float wind = max(Wind, 0.12);
+float flap = sin(TimeS * (5.0 + 2.0 * InstRnd) + ph + UV.x * 2.5 - UV.y * 3.0) * 0.6 + sin(TimeS * 11.3 + ph * 2.0 + UV.x * 7.0) * 0.25;
+float amt = clamp(w * wind * (1.0 + 2.5 * gust) * (2.2 + 1.6 * flap), -4.0, 15.0);
+return Nw * amt;
+"""
+
+
+def make_poster(mpc, tx):
+    b = MatBuilder("M_TokyoPoster", mpc, tx)
+    uvn = b.custom("PosterUV", POSTER_UV, [("UV", b.uv(0)), ("InstRnd", b.instance_random()),
+                                           ("CellData", b.instance_data(0, -1.0))], 2)
+    pc = b.tex("T_Posters_C", (uvn, ""))
+    ins = [("UV", b.uv(0)), ("Pc", b.camera_relative_position()), ("InstRnd", b.instance_random()), ("PC", (pc, "RGB")),
+           ("Wetness", b.mpc_param("Wetness"))]
+    b.shade("Poster", POSTER, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
+                                    ("oNormal", MP.MP_NORMAL, 3), ("oSpec", MP.MP_SPECULAR, 1),
+                                    ("oMask", MP.MP_OPACITY_MASK, 1)])
+    w = b.custom("PosterWind", POSTER_WPO, [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Nw", b.vertex_normal()),
+                                             ("InstRnd", b.instance_random()), ("TimeS", b.time()),
+                                             ("Wind", b.mpc_param("Wind"))])
+    b.out((w, ""), MP.MP_WORLD_POSITION_OFFSET)
+    return b.finish(("used_with_instanced_static_meshes", "used_with_nanite"), blend_mode=unreal.BlendMode.BLEND_MASKED,
+                    two_sided=True, opacity_mask_clip_value=0.5, max_world_position_offset_displacement=20.0)
+
+
+# ---- Rem vai noren: vai canvas (det, soi to), 5 mau nhuom theo PerInstanceRandom, hoa van tron + vien (khong chu),
+# vai mong xuyen sang (two sided foliage); lay theo gio (WPO, UV1.x = do tu do: 0 o thanh treo)
+CLOTH = LIB + PROPLIB + r"""
+float dist = length(Pc) * 0.01;
+float fine = saturate(1.0 - dist / 10.0);
+float pick = floor(InstRnd * 4.999);
+float3 base = pick < 0.5 ? float3(0.035, 0.06, 0.16) : (pick < 1.5 ? float3(0.30, 0.04, 0.03)
+            : (pick < 2.5 ? float3(0.80, 0.78, 0.72) : (pick < 3.5 ? float3(0.14, 0.09, 0.06) : float3(0.03, 0.03, 0.035))));
+float3 ink = (pick > 1.5 && pick < 2.5) ? float3(0.05, 0.08, 0.20) : float3(0.88, 0.86, 0.80);
+float2 q = float2(UV.x * 1.2, UV.y * 0.6);
+float rr = length(q - float2(0.6, 0.30));
+float emb = smoothstep(0.155, 0.15, rr) * smoothstep(0.105, 0.11, rr) + smoothstep(0.06, 0.055, rr) * step(frac(InstRnd * 7.0), 0.5);
+float band = step(0.52, q.y) * step(q.y, 0.555);
+float pm = saturate(emb + band);
+float2 wv = q * 160.0;
+float sx = sin(wv.x * 6.2832);
+float sy = sin(wv.y * 6.2832);
+float weave = 0.5 + 0.5 * sx * sy;
+float slub = tp.VN(float2(q.x * 30.0, q.y * 300.0));
+float3 col = lerp(base, ink, pm);
+col *= 0.9 + 0.12 * lerp(0.5, weave, fine) + 0.06 * slub;
+col *= 0.82 + 0.18 * saturate(UV.y * 8.0);
+float l = tk.Luma(col);
+col = lerp(col, float3(l, l, l) * float3(1.0, 0.97, 0.9), frac(InstRnd * 3.3) * 0.25);
+float3 n = normalize(float3(cos(wv.x * 6.2832) * sy * 0.25 * fine, sx * cos(wv.y * 6.2832) * 0.25 * fine, 1.0));
+float rough = 0.85;
+float spec = 0.35;
+tk.Wet(col, rough, n, spec, 1.0, Wetness * 1.3, 0.0, float2(0.0, 0.0));
+float3 oBase = col;
+float oRough = rough;
+float3 oNormal = n;
+float oSpec = spec;
+float3 oSSS = col * 0.6;
+"""
+
+CLOTH_WPO = r"""
+float w = UV1.x;
+float ph = InstRnd * 6.2832 + UV1.y * 2.1;
+float wind = max(Wind, 0.1);
+float gust = 0.55 + 0.45 * sin(TimeS * 0.37 + ph) * sin(TimeS * 0.21 + ph * 0.7);
+float sw = sin(TimeS * 1.6 + ph) * 0.7 + sin(TimeS * 3.7 + ph * 1.3 + UV.x * 5.0) * 0.3;
+float amt = clamp(w * wind * gust * (6.0 + 10.0 * sw), -25.0, 25.0);
+return Nw * amt + float3(0.0, 0.0, abs(amt) * 0.15 * w);
+"""
+
+
+def make_cloth(mpc, tx):
+    b = MatBuilder("M_TokyoCloth", mpc, tx)
+    ins = [("UV", b.uv(0)), ("Pc", b.camera_relative_position()), ("InstRnd", b.instance_random()),
+           ("Wetness", b.mpc_param("Wetness"))]
+    b.shade("Cloth", CLOTH, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
+                                  ("oNormal", MP.MP_NORMAL, 3), ("oSpec", MP.MP_SPECULAR, 1),
+                                  ("oSSS", MP.MP_SUBSURFACE_COLOR, 3)])
+    w = b.custom("ClothWind", CLOTH_WPO, [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Nw", b.vertex_normal()),
+                                           ("InstRnd", b.instance_random()), ("TimeS", b.time()),
+                                           ("Wind", b.mpc_param("Wind"))])
+    b.out((w, ""), MP.MP_WORLD_POSITION_OFFSET)
+    return b.finish(("used_with_instanced_static_meshes", "used_with_nanite"),
+                    shading_model=unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE, two_sided=True,
+                    max_world_position_offset_displacement=30.0)
+
+
 # ---- Mat tien -----------------------------------------------------------------------------
 # UV0 = (met theo chu vi, -do cao), UV1 = (kieu 0..7, cua hang 0/1), UV2 = (do cao mai, do cao chan), VC.r = so ngau nhien
 # Kieu: 0 nha rieng, 1 chung cu, 2 nha pho, 3 van phong, 4 thap kinh, 5 den chua, 6 nha ga, 7 trung tam mua sam.
@@ -743,6 +1062,18 @@ float bright = (TileC * wT + PanelC * wP + PlasC * wS) * 2.0;
 float3 wN = normalize(TileN * wT + PanelN * wP + PlasN * wS);
 float3 wM = TileM * wT + PanelM * wP + PlasM * wS;
 float3 tint = lerp(colA[si], colB[si], r1) * (0.88 + 0.24 * r2);
+// ---- pha mau theo toa (them vao mau goc, khong thay): mau nhan hai hoa - gach nung, kem am, xanh xam la, xanh bui,
+// hong dat, vang mu tat, tim khoi, nga; giu do sang cua mau goc, nha o pha dam hon van phong
+float3 accT[8] = { float3(0.66, 0.42, 0.32), float3(0.70, 0.62, 0.46), float3(0.44, 0.52, 0.47), float3(0.42, 0.48, 0.58),
+                   float3(0.68, 0.50, 0.47), float3(0.66, 0.55, 0.32), float3(0.55, 0.47, 0.58), float3(0.74, 0.70, 0.64) };
+int ai = (int)clamp(floor(frac(seedV * 29.3) * 8.0), 0.0, 7.0);
+float accAmt = si == 5 ? 0.0 : (si <= 2 ? 0.5 + 0.35 * r2 : 0.18 + 0.2 * r2);
+float3 accC = accT[ai] * lerp(tk.Luma(tint) / max(tk.Luma(accT[ai]), 1e-3), 1.0, 0.45);
+float3 tint0 = tint;
+tint = lerp(tint, accC * 1.08, accAmt);
+float3 podC = accT[(ai + 3) % 8] * (tk.Luma(tint0) / max(tk.Luma(accT[(ai + 3) % 8]), 1e-3)) * 0.78;
+float podOn = si == 5 ? 0.0 : step(0.4, frac(seedV * 17.9));
+float slabOn = si == 5 ? 0.0 : step(0.35, r3) * (si <= 2 ? 1.0 : step(0.7, r1));
 float3 wall = tint * bright * (0.9 + 0.2 * Nz.r);
 float wallR = wM.g;
 float wallAO = wM.r;
@@ -760,6 +1091,12 @@ float lvF = h < g0 ? h / g0 : 1.0 + (h - g0) / fh;
 float lv = floor(lvF);
 float curFH = lv < 1.0 ? g0 : fh;
 float floorBase = lv < 1.0 ? 0.0 : g0 + (lv - 1.0) * fh;
+// dai chan de tang tret (mau bo tro toi hon) + go san / lan can ban cong sang mau be tong tung tang
+float podium = podOn * (1.0 - step(1.0, lvF)) * step(baseZ + 0.05, h);
+float slab = slabOn * step(1.0, lvF) * step(h, roofZ - 0.25) * tk.Pulse(h - floorBase, 0.0, 0.2, fw);
+float3 wallUnit = wall / max(tint, 0.02);
+wall = lerp(wall, wallUnit * podC, podium);
+wall = lerp(wall, wallUnit * lerp(tint, float3(0.80, 0.79, 0.76), 0.75), slab);
 float wy = fw / curFH;
 float sp = spacingT[si];
 float xw = u / sp;
@@ -1465,7 +1802,7 @@ def make_wire(mpc, tx):
 # UV0 = toa do atlas, UV1 = (o atlas, so ngau nhien).
 # UV1.x < 0 (chi atlas Center Gai dung): -1 = chi sang ve dem (bong den cau, bien ten pho, chu cong vom),
 # -2 = khong bao gio sang (dai son, bang ron vai, tranh quang cao). Bien thuong (UV1.x >= 0) giu nguyen nhu cu.
-SIGN = LIB + r"""
+SIGN = LIB + PROPLIB + r"""
 float rnd = UV1.y;
 float mode = UV1.x;
 float flick = 1.0;
@@ -1479,19 +1816,32 @@ float dead = step(rnd, 0.03) * step(-0.5, mode);
 float dayK = mode < -0.5 ? 0.0 : SignDay;
 float lit = mode < -1.5 ? 0.0 : 1.0;
 float glow = SignGlow * lerp(dayK, 1.0, Night) * flick * (1.0 - dead) * lit;
-float3 oEmissive = SC * SE * glow;
-float3 oBase = SC * 0.85;
-float oRough = 0.28;
-float oSpec = 0.5;
+// be mat that (them, khong doi mau/sang co ban): mat hop den = mica/bat in sang khong deu (den LED phia sau),
+// bien son / bang ron vai (-2) = vai canvas det: soi det (phap tuyen, chi gan), nham cao, bac mau va ban nhe
+float dist = length(Pc) * 0.01;
+float fine = saturate(1.0 - dist / 6.0);
+float canvas = mode < -1.5 ? 1.0 : 0.0;
+float uneven = tp.VN(UV * 60.0 + rnd * 17.0);
+float2 wv = UV * 2400.0;
+float sx = sin(wv.x * 6.2832);
+float sy = sin(wv.y * 6.2832);
+float wAmp = (0.06 + 0.22 * canvas) * fine;
+float3 oNormal = normalize(float3(cos(wv.x * 6.2832) * sy * wAmp, sx * cos(wv.y * 6.2832) * wAmp, 1.0));
+float3 oEmissive = SC * SE * glow * (0.9 + 0.2 * uneven);
+float3 oBase = SC * 0.85 * (0.95 + 0.1 * uneven) * (1.0 - 0.06 * canvas * (0.5 + 0.5 * sx * sy) * fine);
+float l = tk.Luma(oBase);
+oBase = lerp(oBase, float3(l, l, l) * float3(1.0, 0.97, 0.9), canvas * 0.18);
+float oRough = lerp(0.28 + 0.08 * uneven, 0.78, canvas);
+float oSpec = lerp(0.5, 0.35, canvas);
 """
 
 
 def make_sign(mpc, tx, name="M_TokyoSign", color="T_Signs_C", emissive="T_Signs_E"):
     b = MatBuilder(name, mpc, tx)
-    ins = [("UV1", b.uv(1)), ("SC", (b.tex(color), "RGB")), ("SE", (b.tex(emissive), "R")),
-           ("Night", b.mpc_param("Night")), ("TimeS", b.time()),
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Pc", b.camera_relative_position()), ("SC", (b.tex(color), "RGB")),
+           ("SE", (b.tex(emissive), "R")), ("Night", b.mpc_param("Night")), ("TimeS", b.time()),
            ("SignGlow", b.scalar("SignGlow", 350.0)), ("SignDay", b.scalar("SignDay", 0.6))]
-    b.shade("Sign", SIGN, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1),
+    b.shade("Sign", SIGN, ins, [("oBase", MP.MP_BASE_COLOR, 3), ("oRough", MP.MP_ROUGHNESS, 1), ("oNormal", MP.MP_NORMAL, 3),
                                 ("oSpec", MP.MP_SPECULAR, 1), ("oEmissive", MP.MP_EMISSIVE_COLOR, 3)])
     return b.finish(("used_with_nanite",))
 
@@ -1788,6 +2138,7 @@ def make_signal(mpc, tx):
 
 # ---- Cay: vo cay, la (Two Sided Foliage), gio ---------------------------------------------------
 # UV1.x = muc lay (0 goc than .. 1 dau canh), UV1.y = so ngau nhien tung chum la
+# UV2 (Tools/make_props.py, tan tron) = (AO trong tan, 1 = co du lieu); mesh cu khong co UV2 -> doc 0 -> bo qua
 WIND = r"""
 float sway = UV1.x;
 float ph = InstRnd * 6.2832;
@@ -1801,7 +2152,8 @@ return off;
 """
 
 BARK = LIB + r"""
-float3 albedo = BC * (0.85 + 0.3 * InstRnd);
+float cao = lerp(1.0, saturate(UV2.x), step(0.5, UV2.y));
+float3 albedo = BC * (0.85 + 0.3 * InstRnd) * lerp(0.7, 1.0, cao);
 float moss = saturate(1.0 - UV.y / 1.5) * step(UV1.x, 0.06) * smoothstep(0.4, 0.8, BM.b) * 0.5;
 albedo = lerp(albedo, float3(0.08, 0.11, 0.04), moss);
 float rough = BM.g;
@@ -1812,7 +2164,7 @@ tk.Wet(albedo, rough, n, spec, 0.7, Wetness * 1.2, 0.0, float2(0.0, 0.0));
 float3 oBase = albedo;
 float oRough = rough;
 float3 oNormal = n;
-float oAO = ao;
+float oAO = ao * cao;
 float oSpec = spec;
 """
 
@@ -1830,6 +2182,11 @@ else
     autumn = lerp(float3(0.36, 0.022, 0.012), float3(0.42, 0.11, 0.015), leafR);
 float3 albedo = lerp(LC, autumn * lum, prog);
 albedo *= 0.85 + 0.3 * InstRnd;
+// tan tron: pha mau theo chum (vang chanh <-> xanh reu), ngoai nang am sang, ruot tan xanh lam toi
+float cao = lerp(1.0, saturate(UV2.x), step(0.5, UV2.y));
+float clump = frac(UV1.y);
+albedo *= lerp(float3(0.86, 1.0, 0.82), float3(1.10, 1.03, 0.76), clump);
+albedo *= lerp(float3(0.62, 0.74, 0.80), float3(1.05, 1.03, 0.92), cao);
 float rough = 0.5;
 float3 n = LN;
 float spec = 0.35;
@@ -1837,9 +2194,9 @@ tk.Wet(albedo, rough, n, spec, 0.2, Wetness * 1.3, 0.0, float2(0.0, 0.0));
 float3 oBase = albedo;
 float oRough = rough;
 float3 oNormal = n;
-float oAO = LM.b;
+float oAO = LM.b * cao;
 float oSpec = spec;
-float3 oSSS = albedo * (0.6 + 0.6 * LM.g);
+float3 oSSS = albedo * (0.6 + 0.6 * LM.g) * lerp(0.45, 1.0, cao);
 float oMask = LA;
 """
 
@@ -1855,7 +2212,7 @@ TREE_USAGE = ("used_with_instanced_static_meshes", "used_with_nanite")
 
 def make_bark(mpc, tx):
     b = MatBuilder("M_TokyoBark", mpc, tx)
-    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("InstRnd", b.instance_random()),
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("UV2", b.uv(2)), ("InstRnd", b.instance_random()),
            ("BC", (b.tex("T_Bark_C", b.uv(0, tile("Bark", 1.0))), "RGB")),
            ("BN", (b.tex("T_Bark_N", b.uv(0, tile("Bark", 1.0))), "RGB")),
            ("BM", (b.tex("T_Bark_M", b.uv(0, tile("Bark", 1.0))), "RGB")),
@@ -1868,7 +2225,7 @@ def make_bark(mpc, tx):
 def make_leaves(mpc, tx):
     b = MatBuilder("M_TokyoLeaves", mpc, tx)
     lc = b.tex("T_Leaves_C")
-    ins = [("UV", b.uv(0)), ("InstRnd", b.instance_random()), ("LC", (lc, "RGB")), ("LA", (lc, "A")),
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("UV2", b.uv(2)), ("InstRnd", b.instance_random()), ("LC", (lc, "RGB")), ("LA", (lc, "A")),
            ("LN", (b.tex("T_Leaves_N"), "RGB")), ("LM", (b.tex("T_Leaves_M"), "RGB")),
            ("Season", b.mpc_param("Season")), ("Wetness", b.mpc_param("Wetness"))]
     b.shade("Leaves", LEAVES, ins, STD_OUT + [("oSSS", MP.MP_SUBSURFACE_COLOR, 3), ("oMask", MP.MP_OPACITY_MASK, 1)])
@@ -2082,6 +2439,10 @@ def make_materials(mpc, tx):
              "Rain": make_rain(mpc, tx)}
     props.update(make_vehicle_parts(mpc, tx))
     m["_CarPaint"] = make_carpaint(mpc, tx)
+    # do vat thanh pho bo tron: moi slot dung M_TokyoProp (ATokyoCity dat mau tung slot), poster va rem vai rieng
+    m["_Prop"] = make_prop(mpc, tx)
+    m["_Poster"] = make_poster(mpc, tx)
+    m["_Cloth"] = make_cloth(mpc, tx)
     return m, props
 
 
@@ -2260,6 +2621,34 @@ def import_props(project_dir, prop_mats, reimport):
     return out
 
 
+
+def import_city_props(project_dir, mats, reimport):
+    """Do vat thanh pho bo tron: thieu glb thi bo qua (ATokyoCity van dung khoi co ban cu, khong mat gi)."""
+    slot_mats = {k: mats["_Prop"] for k in CITY_SLOTS}
+    slot_mats["Poster"] = mats["_Poster"]
+    slot_mats["Cloth"] = mats["_Cloth"]
+    out = {}
+    for name in CITY_PROPS:
+        folder = f"{PROP_DIR}/{name}"
+        meshes = [] if reimport else assets_in(folder, unreal.StaticMesh)
+        if not meshes:
+            glb = os.path.join(project_dir, "MapData", "Props", name + ".glb")
+            if not os.path.exists(glb):
+                warn(f"Thieu {glb} (chay Tools/make_city_props.py): {name} dung khoi co ban cu")
+                continue
+            import_glb(glb, folder)
+            meshes = assets_in(folder, unreal.StaticMesh)
+            if not meshes:
+                warn(f"Nhap {glb} khong tao ra Static Mesh nao: {name} dung khoi co ban cu")
+                continue
+            cleanup_imported_materials(folder)
+        mesh = meshes[0]
+        setup_mesh(mesh, slot_mats, CITY_SLOTS, nanite=True, collision=False)
+        out[name] = mesh
+    log(f"do vat thanh pho bo tron: {len(out)}/{len(CITY_PROPS)}")
+    return out
+
+
 ROTATIONS = []
 for _yaw in (0, 90, 180, 270):
     for _mirror in (1, -1):
@@ -2397,6 +2786,15 @@ def setup_post(ppv):
     set_pp(st, "film_shoulder", 0.26)
     set_pp(st, "film_black_clip", 0.0)
     set_pp(st, "film_white_clip", 0.04)
+    # Pha mau nhe cho thanh pho "lung linh" hon (khong kieu phim xanh-cam): bao hoa +8%, tuong phan +4%,
+    # vung sang hoi am, vung toi hoi lanh (tach tong rat nhe) - ATokyoDayNight khong dong vao cac muc nay
+    V4 = getattr(unreal, "Vector4", None)
+    if V4 is not None:
+        set_pp(st, "color_saturation", V4(1.08, 1.08, 1.08, 1.0))
+        set_pp(st, "color_contrast", V4(1.04, 1.04, 1.04, 1.0))
+        set_pp(st, "color_gain_highlights", V4(1.03, 1.01, 0.97, 1.0))
+        set_pp(st, "color_gain_shadows", V4(0.97, 0.99, 1.03, 1.0))
+        set_pp(st, "color_saturation_highlights", V4(0.97, 0.97, 0.97, 1.0))
     # Lumen. Gia tri o day de xem trong editor (tuong duong muc Rat cao); khi choi TokyoGraphics dat lai theo
     # muc chat luong (phim G) de may yeu van chay duoc.
     set_pp(st, "dynamic_global_illumination_method", E("DynamicGlobalIlluminationMethod", "LUMEN"))
@@ -2417,7 +2815,7 @@ def setup_post(ppv):
     ppv.set_editor_property("settings", st)
 
 
-def build_level(world, tiles, xf, props, mats, facade=None):
+def build_level(world, tiles, xf, props, mats, facade=None, city_props=None):
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     if eal.does_asset_exist(LEVEL):
@@ -2571,6 +2969,21 @@ def build_level(world, tiles, xf, props, mats, facade=None):
 
     city = tag_actor(eas.spawn_actor_from_class(city_cls, unreal.Vector(0, 0, 0)), "TokyoCity", "Tokyo")
     set_soft(city, "car_paint_material", mats["_CarPaint"], mats["_CarPaint"].get_path_name())
+    # Do vat bo tron (cot den, may ban nuoc, hom thu, cua, bien, den long, torii, tuong, poster, rem vai): cung phep
+    # quay/doi xung/ty le nhu o ban do; khoi co ban cu van giu va cham + tuong tac (an di khi co mesh moi)
+    try_set(city, "mesh_yaw", float(yaw))
+    try_set(city, "mesh_mirror_y", float(mirror))
+    try_set(city, "mesh_scale", float(scale))
+    set_soft(city, "prop_material", mats["_Prop"], mats["_Prop"].get_path_name())
+    for key, mesh in (city_props or {}).items():
+        prop = {"City_Lamp": "lamp_mesh", "City_Vending": "vending_mesh", "City_PostBox": "post_box_mesh",
+                "City_Lantern": "lantern_mesh", "City_Torii": "torii_mesh", "City_Door": "door_mesh", "City_Sign": "sign_mesh",
+                "City_StampStand": "stamp_stand_mesh", "City_Hachiko": "hachiko_mesh", "City_Moyai": "moyai_mesh",
+                "City_Poster": "poster_mesh", "City_Noren": "noren_mesh"}[key]
+        try:
+            set_soft(city, prop, mesh, mesh.get_path_name())
+        except Exception as ex:  # noqa: BLE001 - module C++ cu chua co thuoc tinh nay
+            warn(f"TokyoCity chua co {prop} (build lai C++): {ex}")
     car_mesh = find_asset("SkeletalMesh", ("SKM_SportsCar", "SK_SportsCar"), ("SportsCar", "OffroadCar"))
     car_anim = find_asset("AnimBlueprint", ("ABP_SportsCar", "ABP_Sportscar"), ("SportsCar", "OffroadCar"))
     if car_mesh:
@@ -2618,12 +3031,13 @@ def main(argv):
         return
     tiles = import_tiles(world, project_dir, mats, reimport)
     props = import_props(project_dir, prop_mats, reimport)
+    city_props = import_city_props(project_dir, mats, reimport)
     facade_mats = {"Metal": mats["Metal"], "Concrete": mats["Concrete"], "Trim": prop_mats["Trim"],
                    "Awning": mats["Awning"]}
     facade = import_facade_modules(project_dir, content_dir, facade_mats, reimport)
     xf = choose_transform(tiles)
     if "--no-level" not in argv:
-        build_level(world, tiles, xf, props, mats, facade)
+        build_level(world, tiles, xf, props, mats, facade, city_props)
     eal.save_directory(ROOT, only_if_is_dirty=True, recursive=True)
     if "--stamp" in argv:
         write_stamp(project_dir)

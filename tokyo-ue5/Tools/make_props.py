@@ -38,6 +38,7 @@ OUT_FACADE = os.path.join(ROOT, "Unreal", "TokyoTrip", "MapData", "Facade")
 class Mesh:
     def __init__(self):
         self.pos, self.nrm, self.uv, self.uv1, self.idx = [], [], [], [], []
+        self.uv2 = None  # tuy chon: list (u, v) -> TEXCOORD_2 (cay: AO trong tan, co du lieu)
 
     def v(self, p, n, uv, uv1=(0.0, 0.0)):
         # p, n theo (x truoc, y trai->phai?, z len) cua script: doi sang glTF (x, z, -y)
@@ -83,11 +84,17 @@ def write_glb(path, name, meshes):
         a_nrm = add_acc(add_view(nrm.tobytes(), 34962), 5126, len(nrm), "VEC3")
         a_uv = add_acc(add_view(uv.tobytes(), 34962), 5126, len(uv), "VEC2")
         a_uv1 = add_acc(add_view(uv1.tobytes(), 34962), 5126, len(uv1), "VEC2")
+        a_uv2 = None
+        if m.uv2 is not None and len(m.uv2) == len(m.pos):
+            uv2 = np.asarray(m.uv2, dtype=np.float32)
+            a_uv2 = add_acc(add_view(uv2.tobytes(), 34962), 5126, len(uv2), "VEC2")
         a_idx = add_acc(add_view(idx.tobytes(), 34963), 5125, len(idx), "SCALAR")
         materials.append({"name": slot, "doubleSided": slot in ("Leaves", "Rain"),
                           "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
-        prims.append({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "TEXCOORD_1": a_uv1},
-                      "indices": a_idx, "material": len(materials) - 1, "mode": 4})
+        attrs = {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "TEXCOORD_1": a_uv1}
+        if a_uv2 is not None:
+            attrs["TEXCOORD_2"] = a_uv2
+        prims.append({"attributes": attrs, "indices": a_idx, "material": len(materials) - 1, "mode": 4})
     gltf = {"asset": {"version": "2.0", "generator": "TokyoTrip make_props.py"}, "scene": 0, "scenes": [{"nodes": [0]}],
             "nodes": [{"name": name, "mesh": 0}], "meshes": [{"name": name, "primitives": prims}], "materials": materials,
             "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": 0}]}
@@ -227,6 +234,7 @@ class Tree:
         pts = self.limb(p, d, length, radius, end_r, max(4, 8 - level * 2), sway, min(1.0, sway + 0.25), bend=0.04 if level else 0.0,
                         segs=4 if level < 2 else 2)
         if level >= max_level:
+            self.tips.append(pts[-1])
             self.cards(pts[-1], d, leaf_count, leaf_size, min(1.0, sway + 0.3))
             self.cards(pts[len(pts) // 2], d, max(1, leaf_count // 2), leaf_size * 0.85, min(1.0, sway + 0.2))
             return
@@ -243,6 +251,125 @@ class Tree:
         if level >= 1:
             self.cards(pts[-1], d, max(1, leaf_count // 2), leaf_size, min(1.0, sway + 0.3))
 
+    # ---------------------------------------------------------------- tan tron (khoi tan + la day)
+    def lobes(self, k, margin, min_r, squash=0.8, seed=0):
+        """Gom dau canh (self.tips) thanh k khoi tan hinh elip (k-means co dinh hat giong)."""
+        tips = np.asarray(self.tips, dtype=np.float64)
+        rng = np.random.default_rng(seed)
+        k = min(k, len(tips))
+        cen = tips[rng.choice(len(tips), k, replace=False)]
+        for _ in range(25):
+            lab = np.argmin(((tips[:, None, :] - cen[None]) ** 2).sum(-1), axis=1)
+            for i in range(k):
+                if np.any(lab == i):
+                    cen[i] = tips[lab == i].mean(0)
+        out = []
+        for i in range(k):
+            pts = tips[lab == i]
+            if len(pts) == 0:
+                continue
+            spread = np.sqrt(((pts - cen[i]) ** 2).sum(-1).mean()) if len(pts) > 1 else 0.0
+            r = max(min_r, spread * 1.15 + margin)
+            out.append((cen[i].copy(), np.array([r, r, r * squash]), float(rng.random())))
+        return out
+
+    def canopy(self, lobes, density, size, sway_lo=0.45):
+        """La day tren vo cac khoi tan (ruot tan rong de nhe mesh): the nho, xoay ngau nhien, huong ra ngoai."""
+        cells = list(LEAF_CELLS[self.sp])
+        self.lobe_list = lobes
+        areas = []
+        for c, R, _ in lobes:
+            a, b, cc = R
+            areas.append(4 * math.pi * (((a * b) ** 1.6 + (a * cc) ** 1.6 + (b * cc) ** 1.6) / 3) ** (1 / 1.6))
+        total = sum(areas)
+        n_cards = int(total * density)
+        trunk_r = max(max(math.hypot(c[0], c[1]) + R[0] for c, R, _ in lobes), 1.0)
+        placed = 0
+        tries = 0
+        while placed < n_cards and tries < n_cards * 4:
+            tries += 1
+            i = self.rnd.choices(range(len(lobes)), weights=areas)[0]
+            c, R, lr = lobes[i]
+            z = self.rnd.uniform(-1, 1)
+            ph = self.rnd.uniform(0, 2 * math.pi)
+            d = (math.sqrt(1 - z * z) * math.cos(ph), math.sqrt(1 - z * z) * math.sin(ph), z)
+            t = 1.0 - 0.33 * self.rnd.random() ** 1.6
+            q = (c[0] + R[0] * d[0] * t, c[1] + R[1] * d[1] * t, c[2] + R[2] * d[2] * t)
+            # bo the nam sau trong khoi khac (khong nhin thay)
+            hidden = False
+            for j, (c2, R2, _) in enumerate(lobes):
+                if j != i:
+                    e = math.sqrt(sum(((q[a_] - c2[a_]) / R2[a_]) ** 2 for a_ in range(3)))
+                    if e < 0.72:
+                        hidden = True
+                        break
+            if hidden or q[2] < 1.2:
+                continue
+            nrm_e = unit((d[0] / R[0], d[1] / R[1], d[2] / R[2]))
+            face = rotate_toward(unit(add(nrm_e, (0.0, 0.0, 0.25))), self.rnd, self.rnd.uniform(15, 65))
+            up0 = unit(add((0.0, 0.0, 1.0), mul(face, -face[2])) if abs(face[2]) < 0.95 else (1.0, 0.0, 0.0))
+            side = unit(cross(face, up0))
+            a = self.rnd.uniform(-1.2, 1.2)
+            up = unit(add(mul(up0, math.cos(a)), mul(side, math.sin(a))))
+            right = unit(cross(up, face))
+            sz = size * self.rnd.uniform(0.75, 1.15)
+            hw = sz * 0.5
+            base = add(q, mul(up, -sz * 0.45))
+            cell = cells[self.rnd.randrange(len(cells))]
+            cu, cv = (cell % 4) * 0.25, (cell // 4) * 0.25
+            radial = min(1.0, math.hypot(q[0], q[1]) / trunk_r)
+            sway = min(1.0, sway_lo + (1.0 - sway_lo) * radial + 0.15 * max(0.0, d[2]))
+            rnd_leaf = min(0.999, lr * 0.6 + self.rnd.random() * 0.4)
+            P = [add(base, mul(right, -hw)), add(base, mul(right, hw)), add(add(base, mul(right, hw)), mul(up, sz)),
+                 add(add(base, mul(right, -hw)), mul(up, sz))]
+            uvs = [(cu, cv + 0.25), (cu + 0.25, cv + 0.25), (cu + 0.25, cv), (cu, cv)]
+            ids = [self.leaves.v(P[k_], nrm_e, uvs[k_], (min(1.0, sway + 0.12 * (k_ >= 2)), rnd_leaf)) for k_ in range(4)]
+            self.leaves.tri(ids[0], ids[1], ids[2])
+            self.leaves.tri(ids[0], ids[2], ids[3])
+            placed += 1
+        return placed
+
+    def shade_canopy(self, round_mix=0.8):
+        """Hau xu ly: phap tuyen la theo truong tron cua hop cac khoi tan (bong tron, mem nhu tan cay that),
+        UV2 = (AO trong tan, 1 = co du lieu) cho ca la va vo cay (canh trong tan toi hon)."""
+        lobes = getattr(self, "lobe_list", None)
+        if not lobes:
+            return
+        # khoi tan sang he glTF (x, z, -y) giong Mesh.v
+        C = np.array([(c[0], c[2], -c[1]) for c, _, _ in lobes])
+        R = np.array([(r[0], r[2], r[1]) for _, r, _ in lobes])
+        k = 0.1
+
+        def field(P):
+            e = np.sqrt((((P[:, None, :] - C[None]) / R[None]) ** 2).sum(-1))
+            return -k * np.log(np.exp(-e / k).sum(1) + 1e-12)
+
+        lo = C[:, 1].min() - R[:, 1].max()
+        hi = C[:, 1].max() + R[:, 1].max()
+        gc = (C * (R.prod(1)[:, None])).sum(0) / R.prod(1).sum()
+        for mesh, is_leaf in ((self.leaves, True), (self.bark, False)):
+            if not mesh.pos:
+                continue
+            P = np.asarray(mesh.pos, dtype=np.float64)
+            s = field(P)
+            h = 0.02
+            g = np.stack([(field(P + np.eye(3)[a] * h) - field(P - np.eye(3)[a] * h)) / (2 * h) for a in range(3)], 1)
+            g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-8)
+            hgt = np.clip((P[:, 1] - lo) / max(hi - lo, 1e-3), 0, 1)
+            if is_leaf:
+                out = P - gc
+                out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-8)
+                n = g * round_mix + out * (1 - round_mix)
+                n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-8)
+                mesh.nrm = [tuple(v) for v in n]
+                outer = np.clip((s - 0.4) / 0.6, 0, 1)
+                ao = 0.32 + 0.68 * outer * (0.7 + 0.3 * hgt) * (0.85 + 0.15 * n[:, 1])
+            else:
+                inside = np.clip((1.05 - s) / 0.6, 0, 1)
+                ao = 1.0 - 0.6 * inside * (1.0 - 0.4 * hgt)
+            ao = np.clip(ao, 0.15, 1.0)
+            mesh.uv2 = [(float(a), 1.0) for a in ao]
+
 
 def make_keyaki(seed=11):
     t = Tree("keyaki", seed, 11.0)
@@ -255,6 +382,9 @@ def make_keyaki(seed=11):
         d = (math.cos(a) * math.sin(tilt), math.sin(a) * math.sin(tilt), math.cos(tilt))
         t.branch(top, d, t.rnd.uniform(4.3, 5.1), 0.13, 1, 3, {1: (30, 50), 2: (30, 60)}, {1: 6, 2: 5}, {1: 0.48, 2: 0.5},
                  0.1, 5, 1.2)
+    # tan hinh binh: nhieu khoi tron chong nhau, la nho day tren vo
+    t.canopy(t.lobes(11, 0.9, 1.5, squash=0.78, seed=seed), 4.2, 0.72)
+    t.shade_canopy()
     return t
 
 
@@ -274,6 +404,9 @@ def make_ginkgo(seed=23):
         z += t.rnd.uniform(0.45, 0.8)
         k += 1
     del pts
+    # dang thap: cac khoi nho dan len ngon
+    t.canopy(t.lobes(9, 0.75, 1.1, squash=0.9, seed=seed), 4.4, 0.62)
+    t.shade_canopy()
     return t
 
 
@@ -287,6 +420,9 @@ def make_maple(seed=37):
         d = (math.cos(a) * math.sin(tilt), math.sin(a) * math.sin(tilt), math.cos(tilt))
         t.branch(top, d, t.rnd.uniform(3.4, 4.2), 0.09, 1, 3, {1: (30, 60), 2: (30, 70)}, {1: 5, 2: 5}, {1: 0.55, 2: 0.5},
                  0.15, 5, 1.05)
+    # tan tron: it khoi lon, la phong nho
+    t.canopy(t.lobes(8, 0.85, 1.3, squash=0.82, seed=seed), 4.6, 0.6)
+    t.shade_canopy()
     return t
 
 

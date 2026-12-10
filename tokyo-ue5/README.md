@@ -41,7 +41,11 @@ Tools/
                            nắp cống, gạch dẫn đường, biển hiệu, biển phố Center Gai, 16 khung hình màn hình LED)
                            + atlas.json
   fetch_scans.py           tải 9 bộ texture quét từ ảnh thật (Poly Haven, CC0) và đóng gói thay cho bản sinh bằng code
-  make_props.py            sinh mô hình cây (keyaki, ginkgo, phong), xe buýt, ống mưa và 12 mô-đun mặt tiền (.glb)
+  make_props.py            sinh mô hình cây (keyaki, ginkgo, phong; tán tròn nhiều khối, AO trong tán), xe buýt,
+                           ống mưa và 12 mô-đun mặt tiền (.glb)
+  make_city_props.py       sinh 12 đồ vật phố bo tròn (.glb): cột đèn, máy bán nước, hòm thư, đèn lồng, torii, cửa kính,
+                           hộp đèn biển hiệu, bàn đóng dấu, 2 tượng, áp phích giấy, rèm noren
+  make_posters.py          vẽ atlas 8 áp phích giấy dán tường T_Posters_C.png (font OFL, không thương hiệu thật)
   build_tiles.py           dựng 36 ô bản đồ .glb, file thế giới shibuya_world.json và vị trí chi tiết mặt tiền
   facade_details.py        đặt khung cửa sổ, nẹp đố kính, máy lạnh, ống, chụp gió, mái hiên theo đúng lưới cửa sổ của shader
   center_gai.py            phố Center Gai theo ảnh thật: mặt lát 3 dải, cổng vòm, cột đèn, biển hiệu, nắp rãnh, dây điện
@@ -59,17 +63,20 @@ Unreal/TokyoTrip/
   TokyoTrip.uproject       dự án UE 5.7 (C++)
   Config/                  cấu hình đồ họa: Lumen, VSM, Nanite, TSR; 5 mức chất lượng trong DefaultScalability.ini
   Source/TokyoTrip/        13 class C++ chính và module TokyoGraphics (xem bên dưới)
-  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 33 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
-  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình, điểm xem thông tin
+  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 36 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
+  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình,
+                           điểm xem thông tin, áp phích dán tường
   Content/MapData/shibuya_facade.json + .bin   157.289 chi tiết mặt tiền (vị trí, hướng, kích thước, loại)
   MapData/Tiles/T_xx_yy.glb  36 ô bản đồ (250 × 250 m mỗi ô)
   MapData/Textures/        texture: bản quét thật (fetch_scans.py, nguồn ghi trong sources.json) + bản sinh bằng code
-  MapData/Props/           cây, xe buýt, ống mưa do make_props.py sinh ra
+  MapData/Props/           cây, xe buýt, ống mưa (make_props.py) và 12 đồ vật phố City_*.glb (make_city_props.py)
   MapData/Facade/          12 mô-đun mặt tiền do make_props.py sinh ra
 docs/
   KIEM_TRA_DO_HOA.md       Giai đoạn 1: kiểm tra đồ họa trước khi nâng cấp
   NANG_CAP_DO_HOA_V1.md    Giai đoạn 2–7: từng file đã sửa, việc cần làm trong Editor, số liệu, ảnh trước/sau
   CENTER_GAI.md            phố Center Gai dựng theo ảnh thật: nguồn ảnh, số đo, hiệu chỉnh màu, ảnh so sánh, việc cần làm
+  THANH_PHO_LUNG_LINH.md   đồ vật bo tròn, tán cây tròn, pha màu, vật liệu như ngoài đời, áp phích giấy và rèm vải bay
+                           theo gió: kiểm chứng, việc cần làm, ảnh trước/sau
 ```
 
 ## Cần có
@@ -256,7 +263,7 @@ Các con số lệch vì dữ liệu OSM hiện tại chi tiết hơn lúc lập
 | `ATokyoPlayerController` | ví, menu mua bán, thang máy, vào/ra nhà, lên/xuống xe, karaoke, lưu game |
 | `ATokyoCharacter` | đi bộ góc nhìn thứ nhất, đèn pin, nhấc và ném đồ vật, chụp ảnh. Chuột mượt, nhịp bước và rung tay nhẹ, độ sâu trường ảnh tự lấy nét. Input Enhanced tạo hoàn toàn trong code |
 | `ATokyoCar` | xe Chaos Vehicles, camera trong cabin (ghế phải) và camera sau xe, sơn clear coat, đèn pha LED và đèn phanh |
-| `ATokyoCity` | đọc `shibuya_world.json`: cửa (ISM), đèn đường, máy bán nước, hòm thư, con dấu, tượng Hachikō và Moyai, xe đỗ, tường biên (cổng Center Gai nằm trong ô bản đồ) |
+| `ATokyoCity` | đọc `shibuya_world.json`: cửa (ISM), đèn đường, máy bán nước, hòm thư, con dấu, tượng Hachikō và Moyai, xe đỗ, tường biên (cổng Center Gai nằm trong ô bản đồ); mô hình bo tròn `City_*` chỉ để nhìn (khối cũ ẩn nhưng vẫn va chạm và bấm E), áp phích giấy, rèm noren |
 | `ATokyoInterior` | dựng nội thất từ khối cơ bản, đặt 1 km dưới mặt đường; 11 loại phòng |
 | `ATokyoDayNight` | quỹ đạo mặt trời thật của Tokyo, **một** DirectionalLight (mặt trời ban ngày, mặt trăng ban đêm), preset giờ (phím N), thời tiết (phím R), độ ướt mặt đường, mưa quanh camera, sương mù, ánh sáng ô nhiễm đô thị ban đêm, phơi sáng, bloom và cân bằng trắng theo giờ, cập nhật `MPC_TokyoTime` |
 | `ATokyoStreetDressing` | 1.175 cây (instanced, lá đung đưa theo gió), 10 xe buýt bật đèn, 17 đèn RectLight hắt màu của màn hình LED theo đúng khung hình đang chiếu |
@@ -327,6 +334,26 @@ Lần đầu chạy bản game (không phải Editor), Unreal chạy benchmark p
   màu trung tính, phơi sáng tự động trong khoảng EV100 theo giờ, local exposure nhẹ, bloom nhẹ, vignette và motion blur
   rất nhẹ. Không có quang sai màu, hạt phim hay lens flare giả. Độ sâu trường ảnh chỉ bật khi chụp ảnh (phím P).
   Khử răng cưa bằng TSR, độ làm nét theo mức chất lượng.
+
+### Thành phố lung linh (đồ vật bo tròn, cây, màu, giấy và vải)
+
+Chi tiết và ảnh trước/sau: [`docs/THANH_PHO_LUNG_LINH.md`](docs/THANH_PHO_LUNG_LINH.md).
+
+- **Đồ vật bo tròn:**
+  - Các đồ vật mới: đèn đường cổ cong, máy bán nước có chai, hòm thư đỉnh vòm, đèn lồng có gân, torii xà cong, cửa kính
+    hai cánh, hộp đèn biển hiệu, bàn đóng dấu, tượng tạc mượt.
+  - Chúng thay khối hộp **chỉ về hình**: va chạm và bấm E vẫn dùng khối cũ (ẩn đi).
+  - Tắt `bUseRoundProps` trên actor `TokyoCity` để quay lại khối cũ.
+- **Cây:** tán gồm nhiều khối tròn, lá nhỏ phủ dày, bóng tròn mềm. Lá ngoài sáng ấm, ruột tán xanh đậm, pha màu theo chùm.
+- **Màu:**
+  - Mỗi tòa nhà thêm một màu nhấn từ bảng 8 màu hài hòa, có dải chân đế và gờ sàn sáng.
+  - Đồ vật dùng hai tông màu.
+  - Hậu kỳ tăng nhẹ độ bão hòa và tương phản (vùng sáng ấm, vùng tối lạnh).
+- **Vật liệu như ngoài đời** (`M_TokyoProp`): sơn, nhựa, kim loại chải, gỗ, đá, đồng gỉ xanh, giấy/bạt, đều ướt khi mưa.
+- **Giấy và vải có chuyển động:**
+  - 905 áp phích giấy dán cạnh cửa: phai màu, nếp gấp, mép rách, mép dưới bay theo gió.
+  - 469 rèm noren vải canvas đung đưa ở quán nhậu và quán ăn.
+  - Băng rôn và biển sơn có chất vải bạt.
 
 ### Chỉnh theo ý
 
