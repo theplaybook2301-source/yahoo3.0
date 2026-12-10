@@ -7,10 +7,10 @@ lưu niệm, ngân hàng, đền thần đạo, nhà ga, văn phòng và căn h�
 
 Không có NPC, không có thương hiệu hay logo thật. Chữ trên biển hiệu và màn hình là chữ Nhật chung chung, tên hiệu hư cấu.
 
-**Đồ họa (bản Photorealism V1.0):** game mở màn ban ngày (13:00), giống ảnh chụp Shibuya thật. Phím **N** đổi sang
+**Đồ họa (bản Photorealism V1.0):** game mở màn ban ngày, 10:30 một ngày giữa hè (19/7: nắng gắt, bóng ngắn và đậm), giống ảnh chụp Shibuya thật. Phím **N** đổi sang
 chiều vàng, giờ xanh (chạng vạng) và đêm. Cả bầu trời chỉ do **một** đèn mặt trời chiếu (ban đêm đèn đó thành mặt trăng).
 Mặt tiền có **chi tiết hình học thật**: khung cửa sổ, nẹp đố kính, máy lạnh, ống nước, chụp thông gió, mái hiên shop, mái
-che lối vào (157.480 chi tiết, vẽ bằng instancing). 17 màn hình LED lớn đổi hình và hắt màu xuống mặt đường.
+che lối vào (157.289 chi tiết, vẽ bằng instancing). 17 màn hình LED lớn đổi hình và hắt màu xuống mặt đường.
 Hàng cây keyaki, ginkgo và phong, xe buýt đỗ bật đèn, sương mù thể tích quanh đèn. Phím **G** chọn 5 mức chất lượng.
 Chi tiết bản nâng cấp: [`docs/NANG_CAP_DO_HOA_V1.md`](docs/NANG_CAP_DO_HOA_V1.md).
 
@@ -18,7 +18,10 @@ Chi tiết bản nâng cấp: [`docs/NANG_CAP_DO_HOA_V1.md`](docs/NANG_CAP_DO_HO
 - mặt phố phẳng từ tường sang tường: giữa lát gạch xương cá, viền đá trắng, hai bên lát gạch xám;
 - cổng vòm hai tay cong ở đầu phố;
 - 13 cột đèn chùm bóng cầu;
-- biển dọc dày đặc, nắp rãnh, dây điện.
+- biển dọc dày đặc, nắp rãnh, dây điện;
+- tầng trệt là 102 ô cửa hàng kính có nội thất, cửa cuốn, bảng tên, mái bạt, bảng A, cờ; 98 cửa hàng đi vào được (phím **E**);
+- tòa sách bên trái lối vào (tên hư cấu), 8 cột điện bê tông có biến áp và dây võng, biển báo, cột chắn, bản đồ khu phố;
+- 18 điểm xem thông tin (nhìn vào biển, nhấn **E**).
 
 Ảnh thật đặt cạnh ảnh trước/sau, số đo và việc cần làm trong Editor có trong
 [`docs/CENTER_GAI.md`](docs/CENTER_GAI.md).
@@ -41,17 +44,22 @@ Tools/
   build_tiles.py           dựng 36 ô bản đồ .glb, file thế giới shibuya_world.json và vị trí chi tiết mặt tiền
   facade_details.py        đặt khung cửa sổ, nẹp đố kính, máy lạnh, ống, chụp gió, mái hiên theo đúng lưới cửa sổ của shader
   center_gai.py            phố Center Gai theo ảnh thật: mặt lát 3 dải, cổng vòm, cột đèn, biển hiệu, nắp rãnh, dây điện
+  center_gai_shops.py      Center Gai: ô cửa hàng tầng trệt (kính, nội thất, cửa cuốn, bảng tên, đồ bày), cửa đi vào được
+  center_gai_infra.py      Center Gai: cột điện, dây, biển báo, cột chắn, bản đồ khu phố, biển nhà sách, điểm xem thông tin
+  cg_shop_art.py           atlas T_CGShop_C/E (nội thất, kệ, cờ, bảng A, biển báo, bản đồ khu phố), gọi từ make_textures.py
+  fetch_fonts.py           (tùy chọn) tải font tiếng Nhật giấy phép OFL để vẽ chữ biển hiệu; font không commit, không vào game
   street_props.py          đồ vật phố gắn vào các ô: biển hiệu, màn hình LED, cột điện, dây điện, đèn giao thông,
                            rào chắn, gạch dẫn đường, nắp cống, máy lạnh/bồn nước trên mái, vị trí cây và xe buýt
   check_mesh.py            kiểm tra các ô .glb và file JSON (thêm --khronos: chạy gltf-validator chính thức)
+  check_walk.py            kiểm tra đi lại ở Center Gai trên tam giác va chạm: cửa hàng, điểm thông tin, thông suốt dọc phố
   requirements.txt         numpy, shapely, Pillow
 Unreal/TokyoTrip/
   TokyoTrip.uproject       dự án UE 5.7 (C++)
   Config/                  cấu hình đồ họa: Lumen, VSM, Nanite, TSR; 5 mức chất lượng trong DefaultScalability.ini
   Source/TokyoTrip/        13 class C++ chính và module TokyoGraphics (xem bên dưới)
-  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 32 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
-  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình
-  Content/MapData/shibuya_facade.json + .bin   157.480 chi tiết mặt tiền (vị trí, hướng, kích thước, loại)
+  Content/Python/tokyo_import.py   script chạy trong Editor: nhập texture, tạo 33 vật liệu PBR, nhập bản đồ và đồ vật, dựng level
+  Content/MapData/shibuya_world.json   cửa, đèn đường, máy bán nước, hòm thư, bãi đỗ xe, điểm đóng dấu, cây, xe buýt, màn hình, điểm xem thông tin
+  Content/MapData/shibuya_facade.json + .bin   157.289 chi tiết mặt tiền (vị trí, hướng, kích thước, loại)
   MapData/Tiles/T_xx_yy.glb  36 ô bản đồ (250 × 250 m mỗi ô)
   MapData/Textures/        texture: bản quét thật (fetch_scans.py, nguồn ghi trong sources.json) + bản sinh bằng code
   MapData/Props/           cây, xe buýt, ống mưa do make_props.py sinh ra
@@ -88,7 +96,7 @@ docs/
    Nếu bạn đã dựng bản đồ từ bản cũ, **bắt buộc dùng `--reimport`** để nhập lại các ô có đồ vật phố mới.)
    Script làm các việc sau:
    - nhập 47 texture vào `/Game/Tokyo/Textures` (đúng kiểu sRGB/normal/mask);
-   - tạo `MPC_TokyoTime` (Night, Hour, Clock, Wetness, Rain, Season, Wind) và 32 vật liệu PBR trong `/Game/Tokyo/Materials`;
+   - tạo `MPC_TokyoTime` (Night, Hour, Clock, Wetness, Rain, Season, Wind) và 33 vật liệu PBR trong `/Game/Tokyo/Materials`;
    - nhập 36 ô `.glb` với Nanite, va chạm kiểu "complex as simple" và UV 32 bit, rồi gắn vật liệu theo tên slot;
    - nhập cây, xe buýt, ống mưa vào `/Game/Tokyo/Props` và 12 mô-đun mặt tiền vào `/Game/Tokyo/Facade` (Nanite);
    - so khung bao của từng ô với `shibuya_world.json`, tự sửa nếu trục bị đảo khi nhập glTF;
@@ -155,6 +163,7 @@ Chạy đúng thứ tự này (build_tiles.py đọc `atlas.json` do make_textur
 cd Tools
 pip install -r requirements.txt
 python fetch_osm.py                 # tải lại OSM -> ../Data/shibuya_osm.json.gz (có thể bỏ qua: file đã có sẵn)
+python fetch_fonts.py               # (tùy chọn) font OFL vào Tools/fonts/; make_textures.py tự dùng nếu có
 python make_textures.py             # -> MapData/Textures/*.jpg|png + atlas.json (cần font Nhật: IPAGothic, Noto CJK
                                     #    hoặc Meiryo của Windows; chỉ định bằng --font duong/dan/font.ttf).
                                     #    Bỏ qua các bộ đã thay bằng bản quét (ghi trong sources.json).
@@ -163,6 +172,7 @@ python make_props.py                # -> MapData/Props/*.glb (cây, xe buýt, �
 python build_tiles.py               # -> MapData/Tiles/*.glb + Content/MapData/shibuya_world.json
                                     #    + Content/MapData/shibuya_facade.json/.bin (chi tiết mặt tiền)
 python check_mesh.py                # thêm --khronos nếu đã cài: npm install gltf-validator (trong thư mục Tools)
+python check_walk.py                # đi lại ở Center Gai (cửa hàng, điểm thông tin); --png để xuất ảnh vùng đi được
 ```
 
 Sau đó chạy lại `tokyo_import.py --reimport` trong Editor.
@@ -186,9 +196,9 @@ Cách dựng:
 |---|---|---|
 | Vùng chơi | 1,1 × 1,1 km | 1,1 km lõi + 150 m vành ngoài (tường vô hình ở ±700 m) |
 | Nhà | ~1.801 | 3.674 trong vùng dữ liệu (2.012 trong vùng lõi) |
-| Cửa vào nhà | ~1.783 | 1.966 |
+| Cửa vào nhà | ~1.783 | 2.037 (98 trong số đó là cửa hàng tầng trệt Center Gai) |
 | Ô bản đồ | 35 | 36 (lưới 6 × 6, mỗi ô 250 m) |
-| Tam giác | ~86k | ~917k (nhiều hơn do có cầu cạn, bó vỉa, vạch kẻ đường, đồ vật phố và phố Center Gai) |
+| Tam giác | ~86k | ~963k (nhiều hơn do có cầu cạn, bó vỉa, vạch kẻ đường, đồ vật phố và phố Center Gai) |
 | Đèn đường | ~910 | 1.241 (13 cột trong số đó là kiểu riêng của Center Gai) |
 | Chỗ đỗ xe | 42 | 86 (trong 61 bãi đỗ ngoài trời) |
 | Loại nội thất | 11 | 11 |
@@ -207,7 +217,7 @@ Các con số lệch vì dữ liệu OSM hiện tại chi tiết hơn lúc lập
 | `ATokyoInterior` | dựng nội thất từ khối cơ bản, đặt 1 km dưới mặt đường; 11 loại phòng |
 | `ATokyoDayNight` | quỹ đạo mặt trời thật của Tokyo, **một** DirectionalLight (mặt trời ban ngày, mặt trăng ban đêm), preset giờ (phím N), thời tiết (phím R), độ ướt mặt đường, mưa quanh camera, sương mù, ánh sáng ô nhiễm đô thị ban đêm, phơi sáng, bloom và cân bằng trắng theo giờ, cập nhật `MPC_TokyoTime` |
 | `ATokyoStreetDressing` | 1.175 cây (instanced, lá đung đưa theo gió), 10 xe buýt bật đèn, 17 đèn RectLight hắt màu của màn hình LED theo đúng khung hình đang chiếu |
-| `ATokyoFacadeDetail` | đọc `shibuya_facade.json/.bin`, dựng 157.480 chi tiết mặt tiền bằng 12 Instanced Static Mesh (Nanite, không va chạm), khoảng cách ẩn theo mức chất lượng |
+| `ATokyoFacadeDetail` | đọc `shibuya_facade.json/.bin`, dựng 157.289 chi tiết mặt tiền bằng 12 Instanced Static Mesh (Nanite, không va chạm), khoảng cách ẩn theo mức chất lượng |
 | `TokyoGraphics` | 5 mức chất lượng (phím G): Scalability của Unreal, độ phân giải TSR theo màn hình, chất lượng Lumen; tự đo phần cứng lần đầu chạy |
 | `ATokyoHUD` | HUD vẽ bằng Canvas với font Roboto có dấu tiếng Việt; luôn hiện dòng ghi công OpenStreetMap |
 | `UTravelComponent` | tiền, túi đồ, con dấu, nhật ký |
@@ -258,7 +268,7 @@ Lần đầu chạy bản game (không phải Editor), Unreal chạy benchmark p
   Muốn quay về toàn bộ texture sinh bằng code: `python make_textures.py --procedural`, rồi chạy lại `tokyo_import.py --reimport`.
 - **Chi tiết mặt tiền bằng hình học thật** (không phải vẽ bằng vật liệu): khung nhôm hoặc bê tông quanh cửa sổ có bậu và
   gờ che nắng, nẹp đố kính và lam đứng trên tường kính, cục nóng máy lạnh có giá đỡ, ống thoát nước mưa, chụp thông gió,
-  đố kính và mái hiên của cửa hàng, mái che lối vào nhà ga và văn phòng. 12 mô-đun, 157.480 instance, đổ bóng thật.
+  đố kính và mái hiên của cửa hàng, mái che lối vào nhà ga và văn phòng. 12 mô-đun, 157.289 instance, đổ bóng thật.
 - **Vật liệu PBR viết bằng HLSL:**
   - Nhựa đường có đá dăm, vết nứt, vệt bánh xe, vạch kẻ mòn, nắp cống. Độ nhám tăng ở góc nhìn sát mặt đường.
     Khi ướt thì vũng nước đọng ở chỗ trũng và gợn sóng theo hạt mưa.
@@ -279,10 +289,11 @@ Lần đầu chạy bản game (không phải Editor), Unreal chạy benchmark p
 
 Chọn actor trong level rồi sửa ở bảng *Details*:
 - **TokyoDayNight:** `StartPreset` (Day, GoldenHour, BlueHour, Night; Custom thì dùng `Hour` hoặc giờ trong file lưu),
-  `DayHour`, `GoldenHourSunElevation`, `BlueHourSunElevation`, `NightHour`, `GameMinutesPerSecond`, `Weather`,
+  `DayHour` (mặc định 10,5), `DayOfYear` (mặc định 200 = 19/7; -1 = hôm nay), `GoldenHourSunElevation`, `BlueHourSunElevation`, `NightHour`, `GameMinutesPerSecond`, `Weather`,
   `InitialWetness` (0 = đường khô), `Season` (0 = lá xanh mùa hè, 1 = cuối thu, -1 = theo ngày thật),
   `DayExposureBias`, `NightExposureBias`, `Day/NightMinEV100`, `Day/NightMaxEV100`, `DayBloom`, `NightBloom`,
-  `DayWhiteTemp`, `NightWhiteTemp`, `LightPollution`, `SunLux`, `MoonLux`.
+  `DayWhiteTemp`, `NightWhiteTemp`, `DayGrain`, `NightGrain` (hạt nhiễu cảm biến, 0 = tắt), `LightPollution`,
+  `SunLux`, `MoonLux`.
 - **TokyoFacadeDetail:** `CullDistanceScale`, `SmallDetailCullDistance`, `bSmallDetailShadows`. Sau khi sửa, bấm *Rebuild*.
   Muốn tắt hẳn chi tiết mặt tiền thì tick *Actor Hidden In Game*.
 - **TokyoStreetDressing:** `ScreenNits`, `bScreenShadows` (màn hình đổ bóng: đẹp hơn nhưng nặng hơn), `TreeCullDistance`,
@@ -306,7 +317,7 @@ Chọn actor trong level rồi sửa ở bảng *Details*:
   Nếu gặp lỗi, Output/Error List của Visual Studio sẽ chỉ đúng dòng cần sửa.
 - **`tokyo_import.py` cũng chưa được chạy trong Editor thật.** Tên thuộc tính Python có thể khác đôi chút giữa các bản 5.x.
   Script bọc các chỗ dễ đổi bằng `try` và ghi cảnh báo vào Output Log, thay vì dừng hẳn.
-  Mã HLSL của 32 vật liệu đã được kiểm tra bằng bộ giả lập API `unreal` và biên dịch thử, 0 lỗi, nhưng chưa qua trình biên dịch
+  Mã HLSL của 33 vật liệu đã được kiểm tra bằng bộ giả lập API `unreal` và biên dịch thử, 0 lỗi, nhưng chưa qua trình biên dịch
   vật liệu của Unreal. Nếu một vật liệu báo lỗi, Output Log sẽ ghi tên vật liệu và dòng HLSL.
 - **Ánh sáng và màu chưa được ngắm trên máy thật.** Các thông số (lux, nit, phơi sáng) được chọn theo số liệu ngoài đời.
   Có thể bạn vẫn cần chỉnh một chút theo mắt (xem phần *Chỉnh theo ý*).

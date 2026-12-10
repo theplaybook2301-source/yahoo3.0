@@ -33,6 +33,7 @@ Giai đoạn sau (phố Center Gai dựng theo ảnh thật) ghi trong [`CENTER_
 - Sửa gì: chỉ điều khiển **một** DirectionalLight. Ban ngày là mặt trời, ban đêm cùng đèn đó thành mặt trăng.
   Hướng chỉ được đổi khi cường độ bằng 0, nên không bị giật. Bỏ component `MoonLight` thứ hai.
   Thêm preset giờ `ETokyoTimePreset`: Ngày (13:00), Chiều vàng (mặt trời cao 6°), Giờ xanh (−3,5°), Đêm (21:30).
+  *(Từ phần dựng tiếp của Center Gai, preset Ngày mặc định là 10:30 ngày 19/7. Xem `CENTER_GAI.md` mục 10.)*
   Phím N đổi preset. Mỗi preset có khoảng phơi sáng EV100, bloom và nhiệt độ màu riêng.
 - Vì sao: hai DirectionalLight cùng bật gây cảnh báo *"Multiple directional lights are competing…"*. Khi đó Unreal
   chỉ cho một đèn đổ bóng VSM và tán xạ khí quyển, đèn còn lại làm sai màu bầu trời.

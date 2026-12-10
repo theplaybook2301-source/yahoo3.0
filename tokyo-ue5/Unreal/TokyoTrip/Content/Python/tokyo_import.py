@@ -1187,7 +1187,15 @@ float3 albedo = CC * Tint.rgb * tone * (0.9 + 0.2 * NzL.r) * lerp(1.0, 0.85 + 0.
 float dirt = saturate(Grime.r * 0.8 + Grime.g * 0.35) * GrimeAmount;
 albedo *= lerp(1.0, 0.6, dirt);
 float rough = saturate(CM.g + 0.1 * dirt);
-float ao = CM.r;
+// Phong hoa theo vi tri: ban bam chan tuong / chan cot (mat dung, UV.y = do cao met o do vat ban do;
+// mo-dun mat tien instance: day mo-dun), bui dong tren mat huong len, do nham bien thien theo vung.
+float vert = 1.0 - abs(Nw.z);
+float foot = vert * (1.0 - smoothstep(0.02, 0.9, UV.y)) * step(-0.01, UV.y) * step(UV.y, 3.0) * GrimeAmount;
+albedo *= lerp(1.0, 0.55, foot * 0.75 * (0.6 + 0.4 * Grime.b));
+float up = saturate(Nw.z);
+albedo = lerp(albedo, float3(0.40, 0.38, 0.34), up * up * 0.3 * (0.4 + 0.6 * Grime.b) * GrimeAmount);
+rough = saturate(rough * (0.85 + 0.3 * NzL.g) + 0.12 * foot + 0.15 * up * up * Grime.b);
+float ao = CM.r * (1.0 - 0.25 * foot);
 float3 n = CN;
 float spec = 0.5;
 tk.Wet(albedo, rough, n, spec, 0.8, Wetness * 1.2, 0.0, float2(0.0, 0.0));
@@ -1201,7 +1209,7 @@ float oSpec = spec;
 
 def make_concrete(name, mpc, tx, tint, grime, use_uv1=False, use_seed=False, scale=2.0):
     b = MatBuilder(name, mpc, tx)
-    ins = [("UV1", b.uv(1)), ("Seed", b.vertex_color()),
+    ins = [("UV", b.uv(0)), ("UV1", b.uv(1)), ("Seed", b.vertex_color()), ("Nw", b.vertex_normal()),
            ("CC", (b.tex("T_Concrete_C", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
            ("CN", (b.tex("T_Concrete_N", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
            ("CM", (b.tex("T_Concrete_M", b.uv(0, tile("Concrete", 1 / scale))), "RGB")),
@@ -1358,6 +1366,15 @@ if (pi == 3)
 float dirt = saturate(Grime.g * 0.5 + Grime.r * 0.4) * 0.5;
 albedo *= lerp(1.0, 0.65, dirt);
 rough = saturate(rough + 0.2 * dirt);
+// ban bam chan cot / chan do vat (nuoc mua bat len), bui dong mat tren, do nham bien thien theo vung
+float vert = 1.0 - abs(Nw.z);
+float foot = vert * (1.0 - smoothstep(0.02, 0.7, UV.y)) * step(-0.01, UV.y) * step(UV.y, 3.0);
+albedo *= lerp(1.0, 0.6, foot * 0.7 * (0.5 + 0.5 * Grime.b));
+float up = saturate(Nw.z);
+float dust = up * up * (0.3 + 0.7 * Grime.b) * 0.35;
+albedo = lerp(albedo, float3(0.42, 0.40, 0.36), dust);
+rough = saturate(rough * (0.85 + 0.3 * NzS.g) + 0.15 * foot + 0.4 * dust);
+metal *= 1.0 - dust;
 float dist = length(Pc) * 0.01;
 float fw = dist * PixelAngle / max(saturate(abs(dot(Nw, Vw))), 0.2);
 // Vet xuoc: son tray lo lop lot xam / kim loai sang hon; ma kem xuoc sang va nhan hon
@@ -2314,9 +2331,10 @@ def set_pp(st, name, value):
 
 def setup_post(ppv):
     st = ppv.get_editor_property("settings")
-    # Hau ky kieu anh chup that (may anh/dien thoai tot), khong phai kieu phim: khong quang sai mau, khong hat
-    # phim, khong lens flare gia, vignette va motion blur rat nhe. Tonemapper Filmic mac dinh cua UE5, mau trung
-    # tinh. ATokyoDayNight doi khoang phoi sang, bloom, can bang trang theo gio khi choi.
+    # Hau ky kieu anh chup that (may anh/dien thoai tot), khong phai kieu phim: hat nhieu cam bien rat nhe (manh hon
+    # mot chut ve dem nhu ISO cao, ATokyoDayNight doi), quang sai mau chi o mep khung, khong lens flare gia,
+    # vignette va motion blur rat nhe, lam net nhe nhu anh may anh. Tonemapper Filmic mac dinh cua UE5, mau trung
+    # tinh. ATokyoDayNight doi khoang phoi sang, bloom, can bang trang, hat nhieu theo gio khi choi.
     # Phoi sang tu dong (histogram) trong khoang EV100 hep; local exposure nhe nhu che do HDR cua dien thoai.
     set_pp(st, "auto_exposure_method", E("AutoExposureMethod", "AEM_HISTOGRAM"))
     set_pp(st, "auto_exposure_min_brightness", 9.0)
@@ -2332,8 +2350,14 @@ def setup_post(ppv):
     set_pp(st, "bloom_threshold", -1.0)
     set_pp(st, "lens_flare_intensity", 0.0)
     set_pp(st, "vignette_intensity", 0.18)
-    set_pp(st, "scene_fringe_intensity", 0.0)
-    set_pp(st, "film_grain_intensity", 0.0)
+    set_pp(st, "scene_fringe_intensity", 0.12)
+    set_pp(st, "chromatic_aberration_start_offset", 0.45)
+    # hat nhieu cam bien: min (1 diem anh), it o vung sang, nhieu hon o vung toi nhu cam bien that
+    set_pp(st, "film_grain_intensity", 0.1)
+    set_pp(st, "film_grain_texel_size", 1.0)
+    set_pp(st, "film_grain_intensity_shadows", 1.0)
+    set_pp(st, "film_grain_intensity_midtones", 0.8)
+    set_pp(st, "film_grain_intensity_highlights", 0.35)
     set_pp(st, "motion_blur_amount", 0.2)
     set_pp(st, "motion_blur_max", 1.0)
     set_pp(st, "white_temp", 6500.0)
@@ -2463,7 +2487,10 @@ def build_level(world, tiles, xf, props, mats, facade=None):
     if city_cls is None or dn_cls is None or dress_cls is None:
         raise RuntimeError("Chua build module C++ TokyoTrip ban moi (thieu TokyoCity/TokyoDayNight/TokyoStreetDressing)")
     dn = tag_actor(eas.spawn_actor_from_class(dn_cls, unreal.Vector(0, 0, 0)), "TokyoDayNight", "Tokyo")
-    # Mo man ban ngay nhu anh chup Shibuya that; phim N doi Ngay / Chieu vang / Gio xanh / Dem
+    # Mo man ban ngay nhu anh chup Shibuya that; phim N doi Ngay / Chieu vang / Gio xanh / Dem.
+    # Nang mua he gan trua (19/7, 10:30): mat troi cao ~68 do, sang gat, bong toa nha van cat ngang mat pho.
+    try_set(dn, "day_of_year", 200)
+    try_set(dn, "day_hour", 10.5)
     try_set(dn, "hour", 13.0)
     try_set(dn, "start_at_blue_hour", False)
     try_set(dn, "start_preset", E("TokyoTimePreset", "DAY"), quiet=True)

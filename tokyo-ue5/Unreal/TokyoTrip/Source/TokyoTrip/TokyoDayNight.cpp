@@ -723,6 +723,8 @@ void ATokyoDayNight::UpdateCamera()
 	St.BloomIntensity = Bloom;
 	St.bOverride_WhiteTemp = true;
 	St.WhiteTemp = WhiteTemp;
+	St.bOverride_FilmGrainIntensity = true;
+	St.FilmGrainIntensity = FMath::Lerp(DayGrain, NightGrain, bIndoor ? 0.4f : N);
 }
 
 void ATokyoDayNight::PushParameters()

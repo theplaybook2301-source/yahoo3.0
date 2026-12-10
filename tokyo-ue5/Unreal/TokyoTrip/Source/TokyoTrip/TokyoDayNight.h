@@ -66,7 +66,7 @@ public:
 
 	/** Gio cua preset Ngay. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Time", meta = (ClampMin = "6", ClampMax = "18"))
-	float DayHour = 13.f;
+	float DayHour = 10.5f;
 
 	/** Preset Chieu vang: buoi chieu luc mat troi con cao bay nhieu do. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Time", meta = (ClampMin = "0", ClampMax = "20"))
@@ -84,9 +84,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Time")
 	float GameMinutesPerSecond = 0.1f;
 
-	/** Ngay trong nam cho duong mat troi; -1 = hom nay. */
+	/** Ngay trong nam cho duong mat troi; -1 = hom nay. Mac dinh 200 (19/7): nang he gat, bong ngan nhung dam. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Time")
-	int32 DayOfYear = -1;
+	int32 DayOfYear = 200;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Time")
 	float Latitude = 35.6595f;
@@ -156,6 +156,13 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera")
 	float NightBloom = 0.7f;
+
+	/** Hat nhieu cam bien ban ngay / ban dem (ISO cao hon ve dem). 0 = tat. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera", meta = (ClampMin = "0", ClampMax = "1"))
+	float DayGrain = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera", meta = (ClampMin = "0", ClampMax = "1"))
+	float NightGrain = 0.22f;
 
 	/** Can bang trang (K): ban dem may anh hoi bu den duong/den shop am mau. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tokyo|Camera")
